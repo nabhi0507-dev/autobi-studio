@@ -221,3 +221,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# AutoBI Studio
+workspaces/
+.env
+node_modules/
