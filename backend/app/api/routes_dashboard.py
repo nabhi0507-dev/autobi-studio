@@ -1,11 +1,13 @@
 from typing import Any, Optional
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.agents.graph import build_bi_graph
+from app.auth.rbac import require_roles
 from app.data_engine.dashboard_store import load_dashboards, save_dashboard
 from app.data_engine.profiler import get_schema_metadata
 from app.data_engine.query_builder import build_and_run_visual
+from app.security.audit_logger import log_audit_event
 
 router = APIRouter(prefix="/dashboard", tags=["Dashboard & AI Studio"])
 
@@ -31,18 +33,23 @@ class PromptDashboardRequest(BaseModel):
 
 
 @router.get("/schema")
-def get_tenant_schema(x_tenant_id: str = Header(...)):
+def get_tenant_schema(
+    user: dict[str, Any] = Depends(require_roles("owner", "analyst")),
+):
     try:
-        return get_schema_metadata(x_tenant_id)
+        return get_schema_metadata(user["tenant_id"])
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/build-visual")
-def build_manual_visual(req: VisualBuildRequest, x_tenant_id: str = Header(...)):
+def build_manual_visual(
+    req: VisualBuildRequest,
+    user: dict[str, Any] = Depends(require_roles("owner", "analyst")),
+):
     try:
-        return build_and_run_visual(
-            tenant_id=x_tenant_id,
+        res = build_and_run_visual(
+            tenant_id=user["tenant_id"],
             chart_type=req.chart_type,
             x_col=req.x_col,
             y_col=req.y_col,
@@ -50,34 +57,58 @@ def build_manual_visual(req: VisualBuildRequest, x_tenant_id: str = Header(...))
             filters=req.filters,
             limit=req.limit,
         )
+        log_audit_event(
+            user["tenant_id"],
+            user["email"],
+            user["role"],
+            "BUILD_VISUAL",
+            {"chart_type": req.chart_type, "sql": res["sql"]},
+        )
+        return res
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/save")
-def save_tenant_dashboard(req: SaveDashboardRequest, x_tenant_id: str = Header(...)):
-    return save_dashboard(
-        tenant_id=x_tenant_id,
+def save_tenant_dashboard(
+    req: SaveDashboardRequest,
+    owner: dict[str, Any] = Depends(require_roles("owner")),
+):
+    saved = save_dashboard(
+        tenant_id=owner["tenant_id"],
         page_name=req.page_name,
         title=req.title,
         widgets=req.widgets,
         dashboard_id=req.dashboard_id,
     )
+    log_audit_event(
+        owner["tenant_id"],
+        owner["email"],
+        owner["role"],
+        "SAVE_DASHBOARD",
+        {"dashboard_id": saved["dashboard_id"], "title": req.title},
+    )
+    return saved
 
 
 @router.get("/load")
-def load_tenant_dashboards(x_tenant_id: str = Header(...)):
-    return {"tenant_id": x_tenant_id, "dashboards": load_dashboards(x_tenant_id)}
+def load_tenant_dashboards(
+    user: dict[str, Any] = Depends(require_roles("owner", "analyst", "viewer")),
+):
+    return {"tenant_id": user["tenant_id"], "dashboards": load_dashboards(user["tenant_id"])}
 
 
 @router.post("/prompt")
-def prompt_to_dashboard(req: PromptDashboardRequest, x_tenant_id: str = Header(...)):
+def prompt_to_dashboard(
+    req: PromptDashboardRequest,
+    user: dict[str, Any] = Depends(require_roles("owner", "analyst")),
+):
     try:
-        schema = get_schema_metadata(x_tenant_id)
+        schema = get_schema_metadata(user["tenant_id"])
         graph = build_bi_graph()
         result = graph.invoke(
             {
-                "tenant_id": x_tenant_id,
+                "tenant_id": user["tenant_id"],
                 "schema_metadata": schema,
                 "user_prompt": req.prompt,
                 "generated_sql": None,
@@ -90,6 +121,13 @@ def prompt_to_dashboard(req: PromptDashboardRequest, x_tenant_id: str = Header(.
         )
         if result.get("sql_error"):
             raise HTTPException(status_code=400, detail=f"Agent SQL failed: {result['sql_error']}")
+        log_audit_event(
+            user["tenant_id"],
+            user["email"],
+            user["role"],
+            "AI_PROMPT_DASHBOARD",
+            {"prompt": req.prompt, "sql": result["generated_sql"]},
+        )
         return {
             "sql": result["generated_sql"],
             "plotly_spec": result["plotly_spec"],

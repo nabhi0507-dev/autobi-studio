@@ -1,19 +1,24 @@
 import io
+from typing import Any
 import pandas as pd
-from fastapi import FastAPI, File, Header, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
 from pydantic import BaseModel
 
+from app.api.routes_auth import router as auth_router
 from app.api.routes_dashboard import router as dashboard_router
+from app.auth.rbac import require_roles
 from app.data_engine.cleaner import deterministic_clean
 from app.data_engine.reconciliation import verify_reconciliation
 from app.data_engine.workspace_manager import (
     get_sandboxed_connection,
     nuke_workspace,
 )
+from app.security.audit_logger import log_audit_event
 from app.security.pii_shield import detect_and_mask_pii
 from app.security.sql_guardrail import validate_readonly_sql
 
-app = FastAPI(title="AutoBI Studio API", version="0.2.0")
+app = FastAPI(title="AutoBI Studio API", version="0.3.0")
+app.include_router(auth_router)
 app.include_router(dashboard_router)
 
 
@@ -29,11 +34,12 @@ def health():
 @app.post("/data/upload")
 async def upload_csv(
     file: UploadFile = File(...),
-    x_tenant_id: str = Header(..., description="Temporary tenant header (JWT in Phase 3)"),
+    owner: dict[str, Any] = Depends(require_roles("owner")),
 ):
     if not file.filename.endswith(".csv"):
         raise HTTPException(status_code=400, detail="Only CSV files are supported.")
 
+    tenant_id = owner["tenant_id"]
     content = await file.read()
     raw_df = pd.read_csv(io.BytesIO(content))
 
@@ -48,7 +54,7 @@ async def upload_csv(
         numeric_cols=result["numeric_cols"],
     )
 
-    con = get_sandboxed_connection(x_tenant_id, read_only=False)
+    con = get_sandboxed_connection(tenant_id, read_only=False)
     try:
         con.register("raw_view", result["normalized_raw_df"])
         con.register("clean_view", result["clean_df"])
@@ -59,8 +65,20 @@ async def upload_csv(
     finally:
         con.close()
 
+    log_audit_event(
+        tenant_id,
+        owner["email"],
+        owner["role"],
+        "DATA_UPLOAD",
+        {
+            "filename": file.filename,
+            "pii_masked_columns": pii_cols,
+            "reconciliation": reconciliation,
+        },
+    )
+
     return {
-        "tenant_id": x_tenant_id,
+        "tenant_id": tenant_id,
         "pii_masked_columns": pii_cols,
         "reconciliation": reconciliation,
         "schema_metadata": {
@@ -72,24 +90,28 @@ async def upload_csv(
 @app.post("/data/query")
 def query_data(
     req: QueryRequest,
-    x_tenant_id: str = Header(...),
+    user: dict[str, Any] = Depends(require_roles("owner", "analyst")),
 ):
+    tenant_id = user["tenant_id"]
     try:
         safe_sql = validate_readonly_sql(req.sql)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    con = get_sandboxed_connection(x_tenant_id, read_only=True)
+    con = get_sandboxed_connection(tenant_id, read_only=True)
     try:
         df = con.execute(safe_sql).df()
-        return {"sql": safe_sql, "rows": df.to_dict(orient="records")}
+        rows = df.to_dict(orient="records")
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     finally:
         con.close()
 
+    log_audit_event(tenant_id, user["email"], user["role"], "DATA_QUERY", {"sql": safe_sql})
+    return {"sql": safe_sql, "rows": rows}
+
 
 @app.delete("/workspace/nuke")
-def delete_workspace(x_tenant_id: str = Header(...)):
-    wiped = nuke_workspace(x_tenant_id)
-    return {"tenant_id": x_tenant_id, "wiped": wiped}
+def delete_workspace(owner: dict[str, Any] = Depends(require_roles("owner"))):
+    wiped = nuke_workspace(owner["tenant_id"])
+    return {"tenant_id": owner["tenant_id"], "wiped": wiped}

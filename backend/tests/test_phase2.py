@@ -6,34 +6,46 @@ from fastapi.testclient import TestClient
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.main import app  # noqa: E402
 from app.agents.graph import build_bi_graph  # noqa: E402
+from app.auth.jwt_handler import ACTIVE_SESSIONS, USERS_DB  # noqa: E402
 from app.data_engine.profiler import get_schema_metadata  # noqa: E402
 
 client = TestClient(app)
 
 
+def _auth_header(email: str, password: str, tenant_id: str) -> dict[str, str]:
+    client.post("/auth/register", json={"email": email, "password": password, "tenant_id": tenant_id})
+    login = client.post("/auth/login", json={"email": email, "password": password})
+    return {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+
 def test_powerbi_visual_builder_saved_dashboards_and_agent():
+    USERS_DB.clear()
+    ACTIVE_SESSIONS.clear()
+
+    hdr_a = _auth_header("pbi_a@corp.com", "Pass123!", "pbi_tenant_a")
+    hdr_b = _auth_header("pbi_b@other.com", "Pass123!", "pbi_tenant_b")
+
     csv_data = (
         "Customer Email,Region,Category,Revenue\n"
         "a@corp.com,North,Electronics,500\n"
         "b@corp.com,North,Furniture,300\n"
         "c@corp.com,South,Electronics,700\n"
     )
-    upload = client.post(
+    assert client.post(
         "/data/upload",
-        headers={"X-Tenant-ID": "pbi_tenant_a"},
+        headers=hdr_a,
         files={"file": ("sales.csv", io.BytesIO(csv_data.encode()), "text/csv")},
-    )
-    assert upload.status_code == 200
+    ).status_code == 200
 
-    # 1. Schema-Only Profiler (must return stats, zero raw rows)
-    schema_res = client.get("/dashboard/schema", headers={"X-Tenant-ID": "pbi_tenant_a"})
+    # 1. Schema-Only Profiler
+    schema_res = client.get("/dashboard/schema", headers=hdr_a)
     assert schema_res.status_code == 200
     assert schema_res.json()["row_count"] == 3
 
     # 2. Power BI No-Code Visual Builder with Slicer Filter
     vis_res = client.post(
         "/dashboard/build-visual",
-        headers={"X-Tenant-ID": "pbi_tenant_a"},
+        headers=hdr_a,
         json={
             "chart_type": "bar",
             "x_col": "region",
@@ -48,25 +60,20 @@ def test_powerbi_visual_builder_saved_dashboards_and_agent():
     assert rows[1] == {"x_value": "North", "y_value": 500}
 
     # 3. Tenant-Isolated Saved Dashboards
-    save_res = client.post(
+    assert client.post(
         "/dashboard/save",
-        headers={"X-Tenant-ID": "pbi_tenant_a"},
+        headers=hdr_a,
         json={
             "page_name": "Executive Overview",
             "title": "Q4 Sales Board",
             "widgets": [{"id": "w1", "chart_type": "bar", "x_col": "region", "y_col": "revenue"}],
         },
-    )
-    assert save_res.status_code == 200
+    ).status_code == 200
 
-    load_a = client.get("/dashboard/load", headers={"X-Tenant-ID": "pbi_tenant_a"})
-    assert len(load_a.json()["dashboards"]) == 1
+    assert len(client.get("/dashboard/load", headers=hdr_a).json()["dashboards"]) == 1
+    assert len(client.get("/dashboard/load", headers=hdr_b).json()["dashboards"]) == 0
 
-    # Tenant B must see 0 dashboards
-    load_b = client.get("/dashboard/load", headers={"X-Tenant-ID": "pbi_tenant_b"})
-    assert len(load_b.json()["dashboards"]) == 0
-
-    # 4. LangGraph Agent Self-Healing Retry Loop (mocked planner: fails once, then succeeds)
+    # 4. LangGraph Agent Self-Healing Retry Loop
     calls = {"n": 0}
 
     def mock_planner(schema, prompt, prev_err):
@@ -101,5 +108,5 @@ def test_powerbi_visual_builder_saved_dashboards_and_agent():
     assert result["rows"][0]["total_rev"] == 800
 
     # Cleanup
-    client.delete("/workspace/nuke", headers={"X-Tenant-ID": "pbi_tenant_a"})
-    client.delete("/workspace/nuke", headers={"X-Tenant-ID": "pbi_tenant_b"})
+    client.delete("/workspace/nuke", headers=hdr_a)
+    client.delete("/workspace/nuke", headers=hdr_b)
