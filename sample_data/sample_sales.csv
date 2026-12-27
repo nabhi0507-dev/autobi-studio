@@ -1,0 +1,10 @@
+Customer Email,Phone,Region,Category,Product,Revenue,Units_Sold
+alice@acme.com,+1-555-0101,North,Electronics,Laptop Pro,1200,2
+alice@acme.com,+1-555-0101,North,Electronics,Laptop Pro,1200,2
+bob@acme.com,+1-555-0102,South,Electronics,Wireless Mouse,150,5
+carol@acme.com,+1-555-0103,East,Furniture,Standing Desk,850,1
+dave@acme.com,+1-555-0104,West,Furniture,Ergonomic Chair,640,2
+eve@acme.com,+1-555-0105,North,Software,Cloud Suite,950,3
+frank@acme.com,+1-555-0106,South,Software,Analytics Addon,480,4
+grace@acme.com,+1-555-0107,East,Electronics,Monitor 4K,720,2
+heidi@acme.com,+1-555-0108,West,Software,Cloud Suite,1100,4
