@@ -1,11 +1,19 @@
+import os
 import pandas as pd
 import plotly.express as px
 import requests
 import streamlit as st
 
-API_URL = "http://127.0.0.1:8000"
+API_URL = os.getenv("API_URL", "http://127.0.0.1:8000")
 
 st.set_page_config(page_title="AutoBI Studio", page_icon="📊", layout="wide")
+
+
+def _err_msg(res: requests.Response) -> str:
+    try:
+        return _err_msg(res)
+    except Exception:
+        return res.text or f"HTTP {res.status_code}"
 
 
 def _headers() -> dict[str, str]:
@@ -71,7 +79,7 @@ if "token" not in st.session_state:
                     st.session_state["pinned_widgets"] = []
                     st.rerun()
                 else:
-                    st.error(res.json().get("detail", "Login failed."))
+                    st.error(_err_msg(res))
 
     with tab_reg:
         with st.form("register_form"):
@@ -88,7 +96,7 @@ if "token" not in st.session_state:
                 if res.status_code == 200:
                     st.success("Workspace created! Switch to the Login tab to sign in.")
                 else:
-                    st.error(res.json().get("detail", "Registration failed."))
+                    st.error(_err_msg(res))
     st.stop()
 
 
@@ -147,7 +155,7 @@ with t_upload:
             st.info(f"**PII Columns Automatically Hashed:** {out['pii_masked_columns'] or 'None detected'}")
             st.json(out["schema_metadata"])
         else:
-            st.error(res.json().get("detail", res.text))
+            st.error(_err_msg(res))
 
 # TAB 2: POWER BI VISUAL BUILDER
 with t_pbi:
@@ -173,7 +181,7 @@ with t_pbi:
             if vis_res.status_code == 200:
                 st.session_state["last_visual"] = vis_res.json()
             else:
-                st.error(vis_res.json().get("detail", vis_res.text))
+                st.error(_err_msg(vis_res))
 
         if "last_visual" in st.session_state:
             lv = st.session_state["last_visual"]
@@ -203,7 +211,7 @@ with t_pbi:
                 if save_res.status_code == 200:
                     st.success(f"Saved! Dashboard ID: `{save_res.json()['dashboard_id']}`")
                 else:
-                    st.error(save_res.json().get("detail", save_res.text))
+                    st.error(_err_msg(save_res))
 
             grid_cols = st.columns(2)
             for idx, widget in enumerate(st.session_state["pinned_widgets"]):
@@ -232,7 +240,7 @@ with t_ai:
             with st.expander("View sqlglot-Verified SQL"):
                 st.code(ai_out["sql"], language="sql")
         else:
-            st.error(res.json().get("detail", res.text))
+            st.error(_err_msg(res))
 
 # TAB 4: SECURITY & AUDIT TRAIL
 with t_audit:
@@ -243,4 +251,4 @@ with t_audit:
             logs = res.json()["logs"]
             st.dataframe(pd.DataFrame(logs), use_container_width=True)
         else:
-            st.error(res.json().get("detail", res.text))
+            st.error(_err_msg(res))
