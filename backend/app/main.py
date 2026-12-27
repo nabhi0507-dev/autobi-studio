@@ -3,6 +3,7 @@ import pandas as pd
 from fastapi import FastAPI, File, Header, HTTPException, UploadFile
 from pydantic import BaseModel
 
+from app.api.routes_dashboard import router as dashboard_router
 from app.data_engine.cleaner import deterministic_clean
 from app.data_engine.reconciliation import verify_reconciliation
 from app.data_engine.workspace_manager import (
@@ -12,7 +13,8 @@ from app.data_engine.workspace_manager import (
 from app.security.pii_shield import detect_and_mask_pii
 from app.security.sql_guardrail import validate_readonly_sql
 
-app = FastAPI(title="AutoBI Studio API", version="0.1.0")
+app = FastAPI(title="AutoBI Studio API", version="0.2.0")
+app.include_router(dashboard_router)
 
 
 class QueryRequest(BaseModel):
@@ -30,7 +32,7 @@ async def upload_csv(
     x_tenant_id: str = Header(..., description="Temporary tenant header (JWT in Phase 3)"),
 ):
     if not file.filename.endswith(".csv"):
-        raise HTTPException(status_code=400, detail="Only CSV files are supported in Phase 1.")
+        raise HTTPException(status_code=400, detail="Only CSV files are supported.")
 
     content = await file.read()
     raw_df = pd.read_csv(io.BytesIO(content))

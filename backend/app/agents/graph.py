@@ -1,0 +1,93 @@
+import json
+import os
+from typing import Any, Callable, Optional
+from dotenv import load_dotenv
+from google import genai
+from langgraph.graph import END, StateGraph
+
+from app.agents.state import AutoBIState
+from app.data_engine.workspace_manager import get_sandboxed_connection
+from app.security.sql_guardrail import validate_readonly_sql
+
+load_dotenv()
+
+
+def _default_gemini_planner(schema_metadata: dict[str, Any], user_prompt: str, previous_error: Optional[str]) -> dict[str, Any]:
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        raise RuntimeError("GEMINI_API_KEY is not set in environment/.env.")
+
+    model_name = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+    client = genai.Client(api_key=api_key)
+
+    error_hint = f"\nPrevious SQL failed with error: {previous_error}. Fix it." if previous_error else ""
+    prompt = f"""You are a strict DuckDB BI SQL & Plotly generator.
+You ONLY have schema metadata (zero raw rows). Table name is ALWAYS `clean_data`.
+Return ONLY valid JSON with keys: "sql", "chart_type" (bar|line|pie|scatter|kpi|table), "title", "x_field", "y_field", "executive_summary".
+Rules:
+- Single read-only SELECT statement against clean_data.
+- Use exact column names from schema_metadata.
+
+Schema Metadata:
+{json.dumps(schema_metadata)}
+
+User Request:
+{user_prompt}{error_hint}
+"""
+    response = client.models.generate_content(model=model_name, contents=prompt)
+    text = response.text.strip()
+    if text.startswith("```"):
+        text = text.strip("`").replace("json", "", 1).strip()
+    return json.loads(text)
+
+
+def build_bi_graph(planner_fn: Callable = _default_gemini_planner):
+    def generate_node(state: AutoBIState) -> dict[str, Any]:
+        plan = planner_fn(
+            state["schema_metadata"],
+            state["user_prompt"],
+            state.get("sql_error"),
+        )
+        return {
+            "generated_sql": plan["sql"],
+            "plotly_spec": {
+                "type": plan.get("chart_type", "bar"),
+                "title": plan.get("title", "AI Generated Visual"),
+                "x_field": plan.get("x_field"),
+                "y_field": plan.get("y_field"),
+            },
+            "executive_summary": plan.get("executive_summary", ""),
+            "sql_error": None,
+        }
+
+    def execute_node(state: AutoBIState) -> dict[str, Any]:
+        try:
+            safe_sql = validate_readonly_sql(state["generated_sql"] or "")
+            con = get_sandboxed_connection(state["tenant_id"], read_only=True)
+            try:
+                df = con.execute(safe_sql).df()
+                return {
+                    "generated_sql": safe_sql,
+                    "rows": df.to_dict(orient="records"),
+                    "sql_error": None,
+                }
+            finally:
+                con.close()
+        except Exception as exc:
+            return {
+                "sql_error": str(exc),
+                "retry_count": state.get("retry_count", 0) + 1,
+            }
+
+    def should_retry(state: AutoBIState) -> str:
+        if state.get("sql_error") and state.get("retry_count", 0) <= 2:
+            return "generate"
+        return END
+
+    workflow = StateGraph(AutoBIState)
+    workflow.add_node("generate", generate_node)
+    workflow.add_node("execute", execute_node)
+    workflow.set_entry_point("generate")
+    workflow.add_edge("generate", "execute")
+    workflow.add_conditional_edges("execute", should_retry, {"generate": "generate", END: END})
+    return workflow.compile()
