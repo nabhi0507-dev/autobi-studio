@@ -17,7 +17,7 @@ def _default_gemini_planner(schema_metadata: dict[str, Any], user_prompt: str, p
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY is not set in environment/.env.")
 
-    model_name = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+    model_name = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
     client = genai.Client(api_key=api_key)
 
     error_hint = f"\nPrevious SQL failed with error: {previous_error}. Fix it." if previous_error else ""

@@ -8,7 +8,7 @@ services:
       - "8000:8000"
     environment:
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
-      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-2.5-flash}
+      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-3.5-flash-lite}
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:-dev-only-change-in-production-secret-key}
       - JWT_EXPIRE_MINUTES=${JWT_EXPIRE_MINUTES:-30}
     volumes:
