@@ -20,8 +20,12 @@ def get_sandboxed_connection(tenant_id: str, read_only: bool = True) -> duckdb.D
     db_path = get_tenant_db_path(tenant_id)
     con = duckdb.connect(str(db_path), read_only=read_only)
     if read_only:
-        con.execute("SET enable_external_access = false;")
-        con.execute("SET lock_configuration = true;")
+        try:
+            con.execute("SET enable_external_access = false;")
+            con.execute("SET lock_configuration = true;")
+        except Exception as e:
+            if "locked" not in str(e).lower():
+                raise
     return con
 
 
