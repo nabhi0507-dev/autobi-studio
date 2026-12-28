@@ -1,5 +1,7 @@
 # AutoBI Studio — Zero-Touch, Multi-Tenant Autonomous BI Platform
 
+[![Live Demo](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://autobi-studio-cue42wgvkbvzxnvbcukdxs.streamlit.app/)
+
 **AutoBI Studio** is a security-first, zero-touch Business Intelligence and autonomous data engineering platform. Companies upload raw CSV datasets and the system automatically detects/masks PII, cleans and reconciles data deterministically with **100% mathematical verification**, isolates each tenant in its own sandboxed **DuckDB** workspace, and delivers both a **Power BI-style No-Code Visual Builder** and a **Schema-Only LangGraph + Gemini AI Agent**—without ever sending raw rows to the LLM.
 
 ---
