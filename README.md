@@ -29,6 +29,25 @@
 
 ---
 
+
+## Live Studio Preview
+
+### 1. Zero-Touch Ingestion, PII Shield & 100% Reconciliation
+![Upload and Cleaning Audit](images/Screenshot%202026-12-28%20235446.png)
+
+### 2. Power BI-Style No-Code Visual Builder & Pinned Canvas
+![Power BI Visual Builder](images/Screenshot%202026-12-28%20235500.png)
+
+### 3. Schema-Only LangGraph + Gemini BI Agent
+![AI Prompt-to-Dashboard](images/Screenshot%202026-12-28%20235509.png)
+
+### 4. Security & Append-Only Audit Trail
+![Security and Audit Trail](images/Screenshot%202026-12-28%20235532.png)
+
+
+
+---
+
 ## System Request Flow
 
 ```text
@@ -54,3 +73,4 @@
           2. Agent generates DuckDB SQL + Plotly spec + executive summary
           3. sqlglot AST validator + self-healing retry loop (up to 2 retries)
           4. Sandboxed DuckDB executes query -> returns chart + verified SQL
+          
