@@ -1,78 +1,89 @@
-# AutoBI Studio — Zero-Touch, Multi-Tenant Autonomous BI Platform
+﻿# 📊 AutoBI Studio
 
-[![Live Demo](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://autobi-studio-cue42wgvkbvzxnvbcukdxs.streamlit.app/)
+![AutoBI Studio CI](https://github.com/nabhi0507-dev/autobi-studio/actions/workflows/ci.yml/badge.svg)
+![Python 3.11](https://img.shields.io/badge/Python-3.11-blue?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?logo=fastapi&logoColor=white)
+![DuckDB](https://img.shields.io/badge/DuckDB-Per--Tenant%20Isolation-FFF000?logo=duckdb&logoColor=black)
+![Streamlit](https://img.shields.io/badge/Streamlit-Live%20Demo-FF4B4B?logo=streamlit&logoColor=white)
 
-**AutoBI Studio** is a security-first, zero-touch Business Intelligence and autonomous data engineering platform. Companies upload raw CSV datasets and the system automatically detects/masks PII, cleans and reconciles data deterministically with **100% mathematical verification**, isolates each tenant in its own sandboxed **DuckDB** workspace, and delivers both a **Power BI-style No-Code Visual Builder** and a **Schema-Only LangGraph + Gemini AI Agent**—without ever sending raw rows to the LLM.
+**AutoBI Studio** is a production-grade, security-first, multi-tenant SaaS Business Intelligence platform. It combines zero-touch data cleaning, physical per-tenant DuckDB isolation, Power BI-style interactive visuals, and a schema-only AI SQL agent capable of cross-table `JOIN` analytics—without ever exposing raw customer rows to an LLM.
 
----
-
-## Core Architecture & Security Pillars
-
-### 1. Strict Multi-Tenant Data Isolation
-* **Database-per-Tenant:** Every company/workspace gets an isolated DuckDB file (`workspaces/{tenant_id}/analytics.duckdb`) with path-traversal protection.
-* **Sandboxed Query Execution:** Read connections enforce `SET enable_external_access = false` and `SET lock_configuration = true` to block file-system escape (`read_csv`, `ATTACH`, `COPY`).
-* **Zero-Retention & One-Click Wipe:** Supports **Auto-Wipe on Logout** and `DELETE /workspace/nuke` to permanently delete a tenant's database and workspace directory.
-
-### 2. Zero Raw-Data Leakage & AI Guardrails
-* **Schema-Only LLM Context:** The LangGraph + Gemini agent receives only table schemas, column data types, and safe summary statistics—**zero raw customer or financial rows** ever leave the tenant database.
-* **Automated Column-Level PII Shield:** Automatically detects sensitive columns (emails, phone numbers, SSNs, Aadhaar/PAN, card numbers, names, addresses) via header patterns + value regex and SHA-256 hashes them before storage.
-* **`sqlglot` AST Guardrails:** Every query is parsed into an Abstract Syntax Tree before execution. Only single, read-only `SELECT` queries against `clean_data` are allowed (`DROP`, `DELETE`, `UPDATE`, `INSERT`, `COPY`, `ATTACH`, `PRAGMA`, and unauthorized table access are blocked).
-
-### 3. 100% Deterministic Preprocessing & Reconciliation
-* **Immutable Bronze → Silver Layer:** Raw uploads are preserved in `raw_data`, cleaned records go to `clean_data`, and invalid/all-null rows are routed to `quarantine_rows` (never silently dropped).
-* **Mathematical Reconciliation (Pandera + Pandas):** Every upload must pass exact row and numeric sum conservation checks before unlocking analytics:
-  * `Raw Rows == Clean Rows + Exact Duplicates Removed + Quarantined Rows`
-  * `Sum(Clean + Quarantine Numeric Columns) == Sum(Deduplicated Raw Numeric Columns)`
-
-### 4. Zero-Trust Auth, RBAC & Audit Trail
-* **JWT Authentication & Session Revocation:** Short-lived HS256 JWTs with bcrypt password hashing and instant session revocation (`/auth/logout`, `/auth/revoke-all`).
-* **Role-Based Access Control (RBAC):** Strict `Owner`, `Analyst`, and `Viewer` permissions across upload, query, dashboard save, audit log, and workspace wipe endpoints.
-* **Append-Only Audit Trail:** Every login, invite, upload, SQL query, visual build, and AI prompt is logged per tenant in `audit_logs`.
+🚀 **Live App:** [Launch AutoBI Studio on Streamlit Cloud](https://autobi-studio-cue42wgvkbvzxnvbcukdxs.streamlit.app/)
 
 ---
 
+## ✨ Key Capabilities
 
-## Live Studio Preview
+### 1. Dual-Mode Multi-Tenancy & Isolation
+* **Individual Personal Sandboxes:** Self-serve registration auto-provisions a private `ind_<hash>` workspace backed by its own isolated DuckDB file.
+* **Organization Team Workspaces:** Shared company workspaces with role-based team invites (`OWNER`, `ANALYST`, `VIEWER`).
+* **Zero-Retention Mode:** Optional **Auto-Wipe on Logout** and one-click workspace nuke permanently erase tenant DuckDB files.
 
-### 1. Zero-Touch Ingestion, PII Shield & 100% Reconciliation
-![Upload and Cleaning Audit](images/Screenshot%202026-12-28%20235446.png)
+### 2. Zero-Touch Data Engineering & Reconciliation
+* **Multi-Table CSV Ingestion:** Upload multiple CSVs into named tables (e.g., `sales`, `customers`, `orders`) with automatic `JOIN` key discovery.
+* **Automated PII Shield:** Detects and SHA-256 hashes sensitive PII columns before storage.
+* **Deterministic Cleaning & Pandera Reconciliation:** Deduplicates rows, quarantines malformed records, and verifies 100% row/metric reconciliation.
+* **Formula Injection Defense:** Neutralizes CSV/Excel formula payloads (`=`, `+`, `-`, `@`) while preserving numeric values.
 
-### 2. Power BI-Style No-Code Visual Builder & Pinned Canvas
-![Power BI Visual Builder](images/Screenshot%202026-12-28%20235500.png)
+### 3. Power BI-Style Interactive Canvas
+* **Global Multi-Select Slicers:** Auto-detected categorical filters dynamically cross-filter all KPI cards and pinned visuals via `sqlglot`-verified SQL.
+* **Executive KPI Strip:** Real-time filtered record counts, totals, and averages.
+* **Persistent Dashboards:** Pin charts to a 2-column grid and save dashboards directly to the tenant's isolated database.
 
-### 3. Schema-Only LangGraph + Gemini BI Agent
-![AI Prompt-to-Dashboard](images/Screenshot%202026-12-28%20235509.png)
+### 4. Schema-Only Multi-Table AI Agent
+* **Zero Raw-Data Leakage:** Only table schemas, data types, summary statistics, and detected table relationships are sent to Gemini.
+* **Self-Healing LangGraph Workflow:** Generates DuckDB SQL (including multi-table `JOIN`s), validates read-only AST safety with `sqlglot`, and auto-retries on SQL errors.
 
-### 4. Security & Append-Only Audit Trail
-![Security and Audit Trail](images/Screenshot%202026-12-28%20235532.png)
-
-
+### 5. Defense-in-Depth Security & CI/CD
+* **Auth & RBAC:** `bcrypt` password hashing, revocable JWT sessions, and strict API + UI role enforcement (`VIEWER` accounts are locked to read-only saved dashboards).
+* **Abuse Protection:** In-memory sliding-window rate limiting on auth and AI endpoints, 25 MB upload caps, HTTP security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`), and append-only tenant audit logs.
+* **Automated Verification:** GitHub Actions CI runs syntax checks and `pytest` suites on every push and PR, enforced by `main` branch protection.
 
 ---
 
-## System Request Flow
+## 🏗️ System Architecture
 
-```text
-[User Browser (Streamlit + Plotly Studio)]
-   │
-   ▼
-[FastAPI Auth (JWT + RBAC) & Tenant Middleware]
-   ├─► Resolves isolated path: workspaces/{tenant_id}/analytics.duckdb
-   │
-   ├──► [Upload & Autonomous Cleaning Pipeline]
-   │      1. PII Shield detects & SHA-256 hashes sensitive columns
-   │      2. Deterministic Cleaner -> raw_data (Bronze), clean_data (Silver), quarantine_rows
-   │      3. Pandera Reconciliation verifies 100% row & numeric sum conservation
-   │      4. Persists tables into isolated per-tenant DuckDB + logs audit event
-   │
-   ├──► [Power BI Visual Builder & Saved Dashboards]
-   │      1. Compiles dropdown selections (X, Y, Aggregation, Slicers) to safe SQL
-   │      2. sqlglot AST validator enforces read-only SELECT on clean_data
-   │      3. Renders Plotly visuals, pins to canvas, and saves layouts per tenant
-   │
-   └──► [Prompt-to-Dashboard Pipeline (LangGraph + Gemini)]
-          1. Profiler sends schema metadata ONLY to LangGraph + Gemini
-          2. Agent generates DuckDB SQL + Plotly spec + executive summary
-          3. sqlglot AST validator + self-healing retry loop (up to 2 retries)
-          4. Sandboxed DuckDB executes query -> returns chart + verified SQL
-          
+```mermaid
+flowchart LR
+    UI["Streamlit Frontend<br/>(Auth, Slicers, KPIs, AI Studio)"] -->|JWT + HTTPS| API["FastAPI Backend<br/>(RBAC, Rate Limiter, Security Headers)"]
+    API --> PIPE["Data Pipeline<br/>(PII SHA-256, Sanitizer, Pandera)"]
+    API --> AGENT["LangGraph + Gemini Agent<br/>(Schema-Only Metadata + Relationships)"]
+    AGENT -->|Generated SQL| GUARD["sqlglot Read-Only AST Guardrail"]
+    PIPE --> DB[("Isolated Tenant DuckDB<br/>tenant_id.duckdb")]
+    GUARD --> DB
+```
+
+---
+
+## ⚡ Quick Start (Local Development)
+
+### 1. Clone & Install
+```bash
+git clone https://github.com/nabhi0507-dev/autobi-studio.git
+cd autobi-studio
+python -m venv .venv
+# Windows: .venv\Scripts\activate | macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+### 2. Configure Environment
+Create a `.env` file in the repository root:
+```env
+JWT_SECRET_KEY=replace-with-a-strong-random-secret
+GEMINI_API_KEY=your-gemini-api-key
+GEMINI_MODEL=gemini-2.5-flash
+```
+
+### 3. Run Backend & Frontend
+```bash
+# Terminal 1 — FastAPI Backend
+uvicorn app.main:app --app-dir backend --reload --port 8000
+
+# Terminal 2 — Streamlit Frontend
+streamlit run frontend/app.py
+```
+
+### 4. Run the Test Suite
+```bash
+PYTHONPATH=backend pytest backend/tests/ -v
+```
