@@ -1,3 +1,5 @@
+import hashlib
+import re
 from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
@@ -20,7 +22,9 @@ router = APIRouter(tags=["Auth & Audit"])
 class RegisterRequest(BaseModel):
     email: str
     password: str
-    tenant_id: str
+    tenant_id: str | None = None
+    account_type: str = "organization"  # "individual" or "organization"
+    full_name: str | None = None
 
 
 class InviteUserRequest(BaseModel):
@@ -38,16 +42,46 @@ class LoginRequest(BaseModel):
 @router.post("/auth/register")
 def register_owner(req: RegisterRequest):
     email = req.email.strip().lower()
+    if not email or "@" not in email:
+        raise HTTPException(status_code=400, detail="Please enter a valid email address.")
+    if len(req.password) < 4:
+        raise HTTPException(status_code=400, detail="Password must be at least 4 characters.")
     if email in USERS_DB:
         raise HTTPException(status_code=400, detail="User already exists.")
+
+    account_type = (req.account_type or "organization").strip().lower()
+    if account_type not in {"individual", "organization"}:
+        raise HTTPException(status_code=400, detail="account_type must be 'individual' or 'organization'.")
+
+    if account_type == "individual":
+        digest = hashlib.sha256(email.encode("utf-8")).hexdigest()[:12]
+        tenant_id = f"ind_{digest}"
+    else:
+        raw_tenant = (req.tenant_id or "").strip().lower()
+        tenant_id = re.sub(r"[^a-z0-9_-]+", "_", raw_tenant).strip("_")
+        if not tenant_id:
+            raise HTTPException(
+                status_code=400,
+                detail="Company Workspace ID is required for organization accounts.",
+            )
+
+    full_name = (req.full_name or "").strip()
 
     USERS_DB[email] = {
         "email": email,
         "password_hash": hash_password(req.password),
-        "tenant_id": req.tenant_id,
+        "tenant_id": tenant_id,
         "role": "owner",
+        "account_type": account_type,
+        "full_name": full_name,
     }
-    return {"email": email, "tenant_id": req.tenant_id, "role": "owner"}
+    return {
+        "email": email,
+        "tenant_id": tenant_id,
+        "role": "owner",
+        "account_type": account_type,
+        "full_name": full_name,
+    }
 
 
 @router.post("/auth/invite")
@@ -55,6 +89,13 @@ def invite_member(
     req: InviteUserRequest,
     owner: dict[str, Any] = Depends(require_roles("owner")),
 ):
+    owner_record = USERS_DB.get(owner["email"], {})
+    if owner_record.get("account_type") == "individual":
+        raise HTTPException(
+            status_code=403,
+            detail="Individual accounts cannot invite team members. Create an Organization workspace to collaborate.",
+        )
+
     role = req.role.strip().lower()
     if role not in {"analyst", "viewer"}:
         raise HTTPException(status_code=400, detail="Invited role must be 'analyst' or 'viewer'.")
@@ -68,6 +109,8 @@ def invite_member(
         "password_hash": hash_password(req.password),
         "tenant_id": owner["tenant_id"],
         "role": role,
+        "account_type": "organization",
+        "full_name": "",
     }
     log_audit_event(
         owner["tenant_id"],
@@ -107,6 +150,8 @@ def login(req: LoginRequest):
         "token_type": "bearer",
         "tenant_id": user["tenant_id"],
         "role": user["role"],
+        "account_type": user.get("account_type", "organization"),
+        "full_name": user.get("full_name", ""),
         "session_id": session_id,
     }
 

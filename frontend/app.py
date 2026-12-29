@@ -11,7 +11,8 @@ st.set_page_config(page_title="AutoBI Studio", page_icon="📊", layout="wide")
 
 def _err_msg(res: requests.Response) -> str:
     try:
-        return _err_msg(res)
+        data = res.json()
+        return str(data.get("detail", data))
     except Exception:
         return res.text or f"HTTP {res.status_code}"
 
@@ -56,11 +57,11 @@ if "token" not in st.session_state:
     st.title("📊 AutoBI Studio — Secure Multi-Tenant BI")
     st.caption("Zero-Touch Data Cleaning • Per-Tenant DuckDB Isolation • Schema-Only AI Agents")
 
-    tab_login, tab_reg = st.tabs(["Login", "Register New Company Workspace"])
+    tab_login, tab_reg = st.tabs(["Login", "Register Account"])
 
     with tab_login:
         with st.form("login_form"):
-            email = st.text_input("Email", placeholder="owner@company.com")
+            email = st.text_input("Email", placeholder="you@example.com")
             password = st.text_input("Password", type="password")
             auto_wipe = st.checkbox("Auto-Wipe Workspace on Logout (Zero-Retention Mode)", value=False)
             submitted = st.form_submit_button("Sign In", type="primary")
@@ -75,6 +76,8 @@ if "token" not in st.session_state:
                     st.session_state["token"] = body["access_token"]
                     st.session_state["tenant_id"] = body["tenant_id"]
                     st.session_state["role"] = body["role"]
+                    st.session_state["account_type"] = body.get("account_type", "organization")
+                    st.session_state["full_name"] = body.get("full_name", "")
                     st.session_state["email"] = email
                     st.session_state["pinned_widgets"] = []
                     st.rerun()
@@ -82,19 +85,49 @@ if "token" not in st.session_state:
                     st.error(_err_msg(res))
 
     with tab_reg:
+        acct_choice = st.radio(
+            "Choose Account Type",
+            ["Individual (Personal Sandbox)", "Organization (Team Workspace)"],
+            horizontal=True,
+        )
+        is_individual = acct_choice.startswith("Individual")
+
         with st.form("register_form"):
-            r_email = st.text_input("Owner Email", placeholder="owner@company.com")
-            r_tenant = st.text_input("Company Workspace ID", placeholder="acme_corp")
-            r_pass = st.text_input("Password", type="password")
-            r_sub = st.form_submit_button("Create Isolated Workspace")
+            if is_individual:
+                r_name = st.text_input("Full Name", placeholder="Abhishek Soni")
+                r_email = st.text_input("Email", placeholder="you@gmail.com")
+                r_pass = st.text_input("Password", type="password")
+                r_tenant = None
+                btn_label = "Create Personal Account"
+            else:
+                r_name = ""
+                r_email = st.text_input("Owner Email", placeholder="owner@company.com")
+                r_tenant = st.text_input("Company Workspace ID", placeholder="acme_corp")
+                r_pass = st.text_input("Password", type="password")
+                btn_label = "Create Organization Workspace"
+
+            r_sub = st.form_submit_button(btn_label, type="primary")
             if r_sub:
+                payload = {
+                    "email": r_email,
+                    "password": r_pass,
+                    "account_type": "individual" if is_individual else "organization",
+                    "full_name": r_name,
+                }
+                if not is_individual:
+                    payload["tenant_id"] = r_tenant
+
                 res = requests.post(
                     f"{API_URL}/auth/register",
-                    json={"email": r_email, "password": r_pass, "tenant_id": r_tenant},
+                    json=payload,
                     timeout=15,
                 )
                 if res.status_code == 200:
-                    st.success("Workspace created! Switch to the Login tab to sign in.")
+                    data = res.json()
+                    if is_individual:
+                        st.success(f"Personal sandbox created (`{data['tenant_id']}`)! Switch to the Login tab to sign in.")
+                    else:
+                        st.success(f"Organization workspace `{data['tenant_id']}` created! Switch to the Login tab to sign in.")
                 else:
                     st.error(_err_msg(res))
     st.stop()
@@ -106,6 +139,8 @@ with st.sidebar:
     st.markdown(f"**Tenant:** `{st.session_state['tenant_id']}`")
     st.markdown(f"**User:** `{st.session_state['email']}`")
     st.markdown(f"**Role:** `{st.session_state['role'].upper()}`")
+    acct_label = "Personal Sandbox" if st.session_state.get("account_type") == "individual" else "Organization"
+    st.markdown(f"**Account:** `{acct_label}`")
     st.divider()
 
     if st.button("🚪 Logout", use_container_width=True):
