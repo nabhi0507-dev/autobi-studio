@@ -2,7 +2,7 @@ import io
 import re
 from typing import Any
 import pandas as pd
-from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 
 from app.api.routes_auth import router as auth_router
@@ -24,6 +24,17 @@ app.include_router(dashboard_router)
 
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MB
 _NUMERIC_RE = re.compile(r"^[+-]?\d+(\.\d+)?$")
+
+
+
+def _sanitize_table_name(raw_name: str) -> str:
+    stem = raw_name.rsplit(".", 1)[0].strip().lower()
+    cleaned = re.sub(r"[^a-z0-9_]+", "_", stem).strip("_")
+    if not cleaned or cleaned[0].isdigit():
+        cleaned = f"t_{cleaned}" if cleaned else "dataset"
+    if cleaned in {"raw_data", "quarantine_rows"}:
+        cleaned = f"user_{cleaned}"
+    return cleaned
 
 
 def _sanitize_csv_formulas(df: pd.DataFrame) -> pd.DataFrame:
@@ -62,6 +73,7 @@ def health():
 @app.post("/data/upload")
 async def upload_csv(
     file: UploadFile = File(...),
+    table_name: str | None = Form(default=None),
     owner: dict[str, Any] = Depends(require_roles("owner")),
 ):
     if not file.filename.endswith(".csv"):
@@ -90,7 +102,10 @@ async def upload_csv(
         con.register("clean_view", result["clean_df"])
         con.register("quarantine_view", result["quarantine_df"])
         con.execute("CREATE OR REPLACE TABLE raw_data AS SELECT * FROM raw_view")
+        named_table = _sanitize_table_name(table_name or file.filename)
         con.execute("CREATE OR REPLACE TABLE clean_data AS SELECT * FROM clean_view")
+        if named_table != "clean_data":
+            con.execute(f'CREATE OR REPLACE TABLE "{named_table}" AS SELECT * FROM clean_view')
         con.execute("CREATE OR REPLACE TABLE quarantine_rows AS SELECT * FROM quarantine_view")
     finally:
         con.close()
@@ -109,6 +124,7 @@ async def upload_csv(
 
     return {
         "tenant_id": tenant_id,
+        "table_name": named_table,
         "pii_masked_columns": pii_cols,
         "reconciliation": reconciliation,
         "schema_metadata": {

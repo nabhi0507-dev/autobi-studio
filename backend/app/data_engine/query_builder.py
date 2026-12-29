@@ -15,6 +15,7 @@ def build_and_run_visual(
     aggregation: str = "SUM",
     filters: Optional[dict[str, list[Any]]] = None,
     limit: int = 100,
+    table_name: str = "clean_data",
 ) -> dict[str, Any]:
     chart = chart_type.lower()
     agg = aggregation.upper()
@@ -23,8 +24,10 @@ def build_and_run_visual(
     if agg not in ALLOWED_AGGS:
         raise ValueError(f"Unsupported aggregation: {aggregation}")
 
-    schema = get_schema_metadata(tenant_id)
-    valid_cols = {c["name"] for c in schema["columns"]}
+    schema = get_schema_metadata(tenant_id, table_name=table_name)
+    valid_tables = set(schema.get("tables", {}).keys())
+    target_table = table_name if table_name in valid_tables else schema["table"]
+    valid_cols = {c["name"] for c in schema["tables"][target_table]["columns"]}
 
     if y_col not in valid_cols:
         raise ValueError(f"Invalid y_col: {y_col}")
@@ -47,11 +50,11 @@ def build_and_run_visual(
     where_sql = f" WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
 
     if chart == "kpi" or not x_col:
-        raw_sql = f'SELECT {agg}("{y_col}") AS metric_value FROM clean_data{where_sql}'
+        raw_sql = f'SELECT {agg}("{y_col}") AS metric_value FROM "{target_table}"{where_sql}'
     else:
         raw_sql = (
             f'SELECT "{x_col}" AS x_value, {agg}("{y_col}") AS y_value '
-            f'FROM clean_data{where_sql} GROUP BY "{x_col}" ORDER BY y_value DESC LIMIT {int(limit)}'
+            f'FROM "{target_table}"{where_sql} GROUP BY "{x_col}" ORDER BY y_value DESC LIMIT {int(limit)}'
         )
 
     safe_sql = validate_readonly_sql(raw_sql)
@@ -63,6 +66,7 @@ def build_and_run_visual(
         con.close()
 
     return {
+        "table_name": target_table,
         "chart_type": chart,
         "sql": safe_sql,
         "data": rows,

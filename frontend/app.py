@@ -191,12 +191,15 @@ t_upload, t_pbi, t_ai, t_audit = st.tabs(
 # TAB 1: UPLOAD & CLEANING AUDIT
 with t_upload:
     st.subheader("Zero-Touch Ingestion, PII Shield & 100% Reconciliation")
-    uploaded = st.file_uploader("Upload raw CSV dataset", type=["csv"])
+    uploaded = st.file_uploader("Upload raw CSV dataset (upload multiple CSVs to enable cross-table JOINs)", type=["csv"])
+    custom_table = st.text_input("Table Name (optional — defaults to filename)", placeholder="e.g. sales, customers, orders")
     if uploaded and st.button("Run Autonomous Cleaning Pipeline", type="primary"):
+        form_data = {"table_name": custom_table.strip()} if custom_table.strip() else {}
         res = requests.post(
             f"{API_URL}/data/upload",
             headers=_headers(),
             files={"file": (uploaded.name, uploaded.getvalue(), "text/csv")},
+            data=form_data,
             timeout=30,
         )
         if res.status_code == 200:
@@ -221,7 +224,10 @@ with t_pbi:
         st.info("Upload a CSV in Tab 1 to unlock the Visual Builder.")
     else:
         schema_data = schema_res.json()
-        col_metas = schema_data.get("columns", [])
+        tables_dict = schema_data.get("tables", {})
+        available_tables = sorted(tables_dict.keys()) or ["clean_data"]
+        selected_table = st.selectbox("Active Dataset Table", available_tables, index=0, key="pbi_active_table")
+        col_metas = tables_dict.get(selected_table, schema_data).get("columns", [])
         cols = [c["name"] for c in col_metas]
 
         def _is_numeric(meta: dict) -> bool:
@@ -237,7 +243,7 @@ with t_pbi:
             with st.expander("Global Dashboard Slicers (Filters All KPIs & Pinned Charts)", expanded=True):
                 slicer_cols = st.columns(len(cat_cols))
                 for i, c_name in enumerate(cat_cols):
-                    cache_key = f"slicer_opts_{st.session_state['tenant_id']}_{c_name}"
+                    cache_key = f"slicer_opts_{st.session_state['tenant_id']}_{selected_table}_{c_name}"
                     if cache_key not in st.session_state:
                         opt_res = requests.post(
                             f"{API_URL}/dashboard/build-visual",
@@ -248,6 +254,7 @@ with t_pbi:
                                 "y_col": c_name,
                                 "aggregation": "COUNT",
                                 "limit": 50,
+                                "table_name": selected_table,
                             },
                             timeout=15,
                         )
@@ -281,6 +288,7 @@ with t_pbi:
                     "aggregation": agg_fn,
                     "filters": active_filters or None,
                     "limit": 1,
+                    "table_name": selected_table,
                 },
                 timeout=15,
             )
@@ -317,6 +325,7 @@ with t_pbi:
                     "y_col": y_col,
                     "aggregation": agg,
                     "filters": active_filters or None,
+                    "table_name": selected_table,
                 },
                 timeout=20,
             )
@@ -327,6 +336,7 @@ with t_pbi:
                     "x_col": x_col,
                     "y_col": y_col,
                     "aggregation": agg,
+                    "table_name": selected_table,
                 }
                 st.session_state["last_visual"] = vis_payload
             else:
@@ -388,6 +398,7 @@ with t_pbi:
                                 "y_col": cfg["y_col"],
                                 "aggregation": cfg["aggregation"],
                                 "filters": active_filters,
+                                "table_name": cfg.get("table_name", "clean_data"),
                             },
                             timeout=15,
                         )
@@ -407,7 +418,16 @@ with t_pbi:
 # TAB 3: AI PROMPT-TO-DASHBOARD
 with t_ai:
     st.subheader("Schema-Only LangGraph + Gemini BI Agent")
-    st.caption("Zero raw rows are sent to Gemini—only column names, data types, and summary stats.")
+    st.caption("Zero raw rows are sent to Gemini—only column names, data types, and summary stats. Supports cross-table JOINs.")
+    _ai_schema_res = requests.get(f"{API_URL}/dashboard/schema", headers=_headers(), timeout=15)
+    if _ai_schema_res.status_code == 200:
+        _ai_schema = _ai_schema_res.json()
+        _t_names = [t for t in _ai_schema.get("tables", {}).keys() if t != "clean_data"] or ["clean_data"]
+        st.markdown(f"**Available Tables:** `{'`, `'.join(_t_names)}`")
+        _rels = _ai_schema.get("relationships", [])
+        if _rels:
+            _rel_str = " | ".join(r["suggested_join"] for r in _rels)
+            st.info(f"**Auto-Detected JOIN Relationships:** `{_rel_str}`")
     prompt = st.text_input("Ask a business question", placeholder="Show total revenue by region as a bar chart")
     if st.button("Generate with AI", type="primary") and prompt:
         with st.spinner("Agent planning SQL, validating AST, and querying isolated DuckDB..."):

@@ -20,6 +20,7 @@ class VisualBuildRequest(BaseModel):
     aggregation: str = "SUM"
     filters: Optional[dict[str, list[Any]]] = None
     limit: int = 100
+    table_name: str = "clean_data"
 
 
 class SaveDashboardRequest(BaseModel):
@@ -57,6 +58,7 @@ def build_manual_visual(
             aggregation=req.aggregation,
             filters=req.filters,
             limit=req.limit,
+            table_name=req.table_name,
         )
         log_audit_event(
             user["tenant_id"],

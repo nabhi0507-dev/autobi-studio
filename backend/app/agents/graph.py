@@ -22,11 +22,14 @@ def _default_gemini_planner(schema_metadata: dict[str, Any], user_prompt: str, p
 
     error_hint = f"\nPrevious SQL failed with error: {previous_error}. Fix it." if previous_error else ""
     prompt = f"""You are a strict DuckDB BI SQL & Plotly generator.
-You ONLY have schema metadata (zero raw rows). Table name is ALWAYS `clean_data`.
+You ONLY have schema metadata (zero raw rows).
+Available tables are listed in `schema_metadata["tables"]` (with `clean_data` as the latest uploaded table).
+Detected cross-table JOIN keys are listed in `schema_metadata["relationships"]`.
 Return ONLY valid JSON with keys: "sql", "chart_type" (bar|line|pie|scatter|kpi|table), "title", "x_field", "y_field", "executive_summary".
 Rules:
-- Single read-only SELECT statement against clean_data.
-- Use exact column names from schema_metadata.
+- Single read-only SELECT statement against one or more tables in `schema_metadata["tables"]`.
+- When the user asks a question spanning multiple tables, use explicit SQL JOINs on the matching columns from `relationships`.
+- Always qualify column names with table aliases when joining, and use exact column names from schema_metadata.
 
 Schema Metadata:
 {json.dumps(schema_metadata)}
