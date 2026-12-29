@@ -1,7 +1,8 @@
 import io
+import re
 from typing import Any
 import pandas as pd
-from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 
 from app.api.routes_auth import router as auth_router
@@ -20,6 +21,33 @@ from app.security.sql_guardrail import validate_readonly_sql
 app = FastAPI(title="AutoBI Studio API", version="0.3.0")
 app.include_router(auth_router)
 app.include_router(dashboard_router)
+
+MAX_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MB
+_NUMERIC_RE = re.compile(r"^[+-]?\d+(\.\d+)?$")
+
+
+def _sanitize_csv_formulas(df: pd.DataFrame) -> pd.DataFrame:
+    """Neutralize Excel/CSV formula injection (=, +, -, @) in string columns without altering numbers."""
+    for col in df.select_dtypes(include=["object", "string"]).columns:
+        df[col] = df[col].apply(
+            lambda v: f"'{v}"
+            if isinstance(v, str)
+            and len(v) > 0
+            and v[0] in ("=", "+", "-", "@")
+            and not _NUMERIC_RE.match(v.strip())
+            else v
+        )
+    return df
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
 
 
 class QueryRequest(BaseModel):
@@ -41,7 +69,9 @@ async def upload_csv(
 
     tenant_id = owner["tenant_id"]
     content = await file.read()
-    raw_df = pd.read_csv(io.BytesIO(content))
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="CSV file exceeds the 25 MB security limit.")
+    raw_df = _sanitize_csv_formulas(pd.read_csv(io.BytesIO(content)))
 
     masked_df, pii_cols = detect_and_mask_pii(raw_df)
     result = deterministic_clean(masked_df)

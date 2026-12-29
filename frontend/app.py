@@ -163,6 +163,27 @@ with st.sidebar:
 
 # -------------------- MAIN STUDIO --------------------
 st.title("📊 AutoBI Studio")
+_user_role = st.session_state.get("role", "viewer")
+
+# VIEWER_READ_ONLY_GUARD
+if _user_role == "viewer":
+    st.info("You are signed in with **VIEWER** (read-only) access. You can inspect saved dashboards below.")
+    load_res = requests.get(f"{API_URL}/dashboard/load", headers=_headers(), timeout=15)
+    if load_res.status_code == 200:
+        dashboards = load_res.json().get("dashboards", [])
+        if not dashboards:
+            st.warning("No dashboards have been saved to this workspace yet.")
+        for d in dashboards:
+            st.subheader(f"{d.get('title', 'Dashboard')} ({d.get('page_name', 'Main')})")
+            grid_cols = st.columns(2)
+            for idx, w in enumerate(d.get("widgets", [])):
+                with grid_cols[idx % 2]:
+                    spec = w["plotly_spec"]
+                    _render_plotly(w["chart_type"], w["data"], spec["x_field"], spec["y_field"], spec["title"], key=f"viewer_{d.get('dashboard_id')}_{idx}")
+    else:
+        st.error(_err_msg(load_res))
+    st.stop()
+
 t_upload, t_pbi, t_ai, t_audit = st.tabs(
     ["1. Upload & Cleaning Audit", "2. Power BI Visual Builder", "3. AI Prompt-to-Dashboard", "4. Security & Audit Trail"]
 )
@@ -408,11 +429,34 @@ with t_ai:
 
 # TAB 4: SECURITY & AUDIT TRAIL
 with t_audit:
-    st.subheader("Append-Only Tenant Audit Trail (Owner Only)")
-    if st.button("Refresh Audit Logs"):
-        res = requests.get(f"{API_URL}/audit/logs", headers=_headers(), timeout=15)
-        if res.status_code == 200:
-            logs = res.json()["logs"]
-            st.dataframe(pd.DataFrame(logs), use_container_width=True)
-        else:
-            st.error(_err_msg(res))
+    if _user_role != "owner":
+        st.warning("Security audit logs and team management are restricted to workspace OWNERS.")
+    else:
+        if st.session_state.get("account_type", "organization") == "organization":
+            st.subheader("Team Access Management (RBAC)")
+            with st.form("invite_member_form"):
+                ic1, ic2, ic3 = st.columns(3)
+                inv_email = ic1.text_input("Teammate Email", placeholder="analyst@company.com")
+                inv_pass = ic2.text_input("Temporary Password", type="password")
+                inv_role = ic3.selectbox("Role", ["analyst", "viewer"])
+                if st.form_submit_button("Invite Member", type="primary"):
+                    inv_res = requests.post(
+                        f"{API_URL}/auth/invite",
+                        headers=_headers(),
+                        json={"email": inv_email, "password": inv_pass, "role": inv_role},
+                        timeout=15,
+                    )
+                    if inv_res.status_code == 200:
+                        st.success(f"Invited `{inv_email}` as `{inv_role.upper()}`.")
+                    else:
+                        st.error(_err_msg(inv_res))
+            st.divider()
+
+        st.subheader("Append-Only Tenant Audit Trail (Owner Only)")
+        if st.button("Refresh Audit Logs"):
+            res = requests.get(f"{API_URL}/audit/logs", headers=_headers(), timeout=15)
+            if res.status_code == 200:
+                logs = res.json()["logs"]
+                st.dataframe(pd.DataFrame(logs), use_container_width=True)
+            else:
+                st.error(_err_msg(res))

@@ -8,6 +8,7 @@ from app.data_engine.dashboard_store import load_dashboards, save_dashboard
 from app.data_engine.profiler import get_schema_metadata
 from app.data_engine.query_builder import build_and_run_visual
 from app.security.audit_logger import log_audit_event
+from app.security.rate_limiter import rate_limit
 
 router = APIRouter(prefix="/dashboard", tags=["Dashboard & AI Studio"])
 
@@ -98,7 +99,7 @@ def load_tenant_dashboards(
     return {"tenant_id": user["tenant_id"], "dashboards": load_dashboards(user["tenant_id"])}
 
 
-@router.post("/prompt")
+@router.post("/prompt", dependencies=[Depends(rate_limit(15, 60, "ai_prompt"))])
 def prompt_to_dashboard(
     req: PromptDashboardRequest,
     user: dict[str, Any] = Depends(require_roles("owner", "analyst")),

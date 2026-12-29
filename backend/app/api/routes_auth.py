@@ -15,6 +15,7 @@ from app.auth.jwt_handler import (
 from app.auth.rbac import get_current_user, require_roles
 from app.data_engine.workspace_manager import nuke_workspace
 from app.security.audit_logger import get_audit_logs, log_audit_event
+from app.security.rate_limiter import rate_limit
 
 router = APIRouter(tags=["Auth & Audit"])
 
@@ -39,7 +40,7 @@ class LoginRequest(BaseModel):
     auto_wipe_on_logout: bool = False
 
 
-@router.post("/auth/register")
+@router.post("/auth/register", dependencies=[Depends(rate_limit(15, 60, "register"))])
 def register_owner(req: RegisterRequest):
     email = req.email.strip().lower()
     if not email or "@" not in email:
@@ -122,7 +123,7 @@ def invite_member(
     return {"email": email, "tenant_id": owner["tenant_id"], "role": role}
 
 
-@router.post("/auth/login")
+@router.post("/auth/login", dependencies=[Depends(rate_limit(20, 60, "login"))])
 def login(req: LoginRequest):
     email = req.email.strip().lower()
     user = USERS_DB.get(email)
