@@ -1,3 +1,4 @@
+from app.auth.user_store import SQLiteUserStore
 import os
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -14,7 +15,7 @@ JWT_ALGORITHM = "HS256"
 JWT_EXPIRE_MINUTES = int(os.getenv("JWT_EXPIRE_MINUTES", "30"))
 
 # In-memory auth & session store for local MVP (swap with Postgres + Redis in prod)
-USERS_DB: dict[str, dict[str, Any]] = {}
+USERS_DB = SQLiteUserStore()
 ACTIVE_SESSIONS: dict[str, dict[str, Any]] = {}
 
 
