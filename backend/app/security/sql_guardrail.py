@@ -16,7 +16,8 @@ FORBIDDEN_EXPRESSIONS = (
 )
 
 
-def validate_readonly_sql(sql: str) -> str:
+def validate_readonly_sql(sql: str, allowed_tables: set[str] | None = None) -> str:
+    valid_tables = allowed_tables if allowed_tables is not None else ALLOWED_TABLES
     statements = sqlglot.parse(sql, read="duckdb")
     if len(statements) != 1:
         raise ValueError("Only a single SELECT statement is allowed.")
@@ -29,7 +30,7 @@ def validate_readonly_sql(sql: str) -> str:
         raise ValueError("Forbidden SQL operation detected.")
 
     for table in tree.find_all(exp.Table):
-        if table.name.lower() not in ALLOWED_TABLES:
+        if table.name.lower() not in valid_tables:
             raise ValueError(f"Unauthorized table access: {table.name}")
 
     return tree.sql(dialect="duckdb")
