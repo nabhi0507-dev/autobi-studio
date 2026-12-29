@@ -199,7 +199,87 @@ with t_pbi:
     if schema_res.status_code != 200:
         st.info("Upload a CSV in Tab 1 to unlock the Visual Builder.")
     else:
-        cols = [c["name"] for c in schema_res.json()["columns"]]
+        schema_data = schema_res.json()
+        col_metas = schema_data.get("columns", [])
+        cols = [c["name"] for c in col_metas]
+
+        def _is_numeric(meta: dict) -> bool:
+            t = str(meta.get("dtype") or meta.get("type") or "").lower()
+            return any(k in t for k in ("int", "float", "double", "decimal", "numeric", "real"))
+
+        numeric_cols = [c["name"] for c in col_metas if _is_numeric(c)] or cols
+        cat_cols = [c["name"] for c in col_metas if not _is_numeric(c)][:3]
+
+        # ---- GLOBAL SLICERS & EXECUTIVE KPI STRIP ----
+        active_filters: dict[str, list] = {}
+        if cat_cols:
+            with st.expander("Global Dashboard Slicers (Filters All KPIs & Pinned Charts)", expanded=True):
+                slicer_cols = st.columns(len(cat_cols))
+                for i, c_name in enumerate(cat_cols):
+                    cache_key = f"slicer_opts_{st.session_state['tenant_id']}_{c_name}"
+                    if cache_key not in st.session_state:
+                        opt_res = requests.post(
+                            f"{API_URL}/dashboard/build-visual",
+                            headers=_headers(),
+                            json={
+                                "chart_type": "table",
+                                "x_col": c_name,
+                                "y_col": c_name,
+                                "aggregation": "COUNT",
+                                "limit": 50,
+                            },
+                            timeout=15,
+                        )
+                        if opt_res.status_code == 200:
+                            rows = opt_res.json().get("data", [])
+                            vals = sorted({str(r.get("x_value")) for r in rows if r.get("x_value") is not None})
+                            st.session_state[cache_key] = vals
+                        else:
+                            st.session_state[cache_key] = []
+
+                    selected = slicer_cols[i].multiselect(
+                        f"Filter: {c_name}",
+                        options=st.session_state[cache_key],
+                        key=f"slicer_sel_{c_name}",
+                    )
+                    if selected:
+                        active_filters[c_name] = selected
+
+        # Executive KPI Strip
+        kpi_measure = st.selectbox("Primary KPI Measure", numeric_cols, index=len(numeric_cols) - 1, key="kpi_measure_sel")
+        k1, k2, k3, k4 = st.columns(4)
+
+        def _fetch_kpi(y_col_name: str, agg_fn: str):
+            r = requests.post(
+                f"{API_URL}/dashboard/build-visual",
+                headers=_headers(),
+                json={
+                    "chart_type": "kpi",
+                    "x_col": None,
+                    "y_col": y_col_name,
+                    "aggregation": agg_fn,
+                    "filters": active_filters or None,
+                    "limit": 1,
+                },
+                timeout=15,
+            )
+            if r.status_code == 200 and r.json().get("data"):
+                row = r.json()["data"][0]
+                return row.get("y_value", next(iter(row.values())))
+            return None
+
+        total_rows = _fetch_kpi(cols[0], "COUNT")
+        sum_val = _fetch_kpi(kpi_measure, "SUM")
+        avg_val = _fetch_kpi(kpi_measure, "AVG")
+
+        k1.metric("Filtered Records", f"{int(total_rows):,}" if isinstance(total_rows, (int, float)) else "—")
+        k2.metric(f"Total {kpi_measure}", f"{sum_val:,.2f}" if isinstance(sum_val, (int, float)) else "—")
+        k3.metric(f"Avg {kpi_measure}", f"{avg_val:,.2f}" if isinstance(avg_val, (int, float)) else "—")
+        k4.metric("Pinned Visuals", len(st.session_state.get("pinned_widgets", [])))
+
+        st.divider()
+
+        # ---- MANUAL VISUAL BUILDER ----
         c1, c2, c3, c4 = st.columns(4)
         chart_type = c1.selectbox("Visual Type", ["bar", "line", "pie", "scatter", "kpi", "table"])
         x_col = c2.selectbox("X-Axis (Dimension)", [None] + cols)
@@ -210,11 +290,24 @@ with t_pbi:
             vis_res = requests.post(
                 f"{API_URL}/dashboard/build-visual",
                 headers=_headers(),
-                json={"chart_type": chart_type, "x_col": x_col, "y_col": y_col, "aggregation": agg},
+                json={
+                    "chart_type": chart_type,
+                    "x_col": x_col,
+                    "y_col": y_col,
+                    "aggregation": agg,
+                    "filters": active_filters or None,
+                },
                 timeout=20,
             )
             if vis_res.status_code == 200:
-                st.session_state["last_visual"] = vis_res.json()
+                vis_payload = vis_res.json()
+                vis_payload["config"] = {
+                    "chart_type": chart_type,
+                    "x_col": x_col,
+                    "y_col": y_col,
+                    "aggregation": agg,
+                }
+                st.session_state["last_visual"] = vis_payload
             else:
                 st.error(_err_msg(vis_res))
 
@@ -227,12 +320,18 @@ with t_pbi:
             if st.button("📌 Pin Visual to Dashboard"):
                 st.session_state.setdefault("pinned_widgets", []).append(lv)
                 st.success("Pinned to your dashboard canvas below!")
+                st.rerun()
 
+        # ---- PINNED DASHBOARD CANVAS ----
         if st.session_state.get("pinned_widgets"):
             st.divider()
             st.markdown("### 📌 Pinned Dashboard Canvas")
+            if active_filters:
+                st.caption(f"Active Global Filters: `{active_filters}`")
+
             dash_title = st.text_input("Dashboard Title", value="Executive Overview")
-            if st.button("💾 Save Dashboard to Isolated Tenant DB"):
+            b1, b2 = st.columns([3, 1])
+            if b1.button("💾 Save Dashboard to Isolated Tenant DB"):
                 save_res = requests.post(
                     f"{API_URL}/dashboard/save",
                     headers=_headers(),
@@ -248,11 +347,41 @@ with t_pbi:
                 else:
                     st.error(_err_msg(save_res))
 
+            if b2.button("🗑️ Clear Canvas"):
+                st.session_state["pinned_widgets"] = []
+                st.rerun()
+
             grid_cols = st.columns(2)
             for idx, widget in enumerate(st.session_state["pinned_widgets"]):
                 with grid_cols[idx % 2]:
-                    spec = widget["plotly_spec"]
-                    _render_plotly(widget["chart_type"], widget["data"], spec["x_field"], spec["y_field"], spec["title"], key=f"pinned_chart_{idx}")
+                    # Re-query dynamically if global slicers are active and widget has config
+                    display_widget = widget
+                    if active_filters and widget.get("config"):
+                        cfg = widget["config"]
+                        filt_res = requests.post(
+                            f"{API_URL}/dashboard/build-visual",
+                            headers=_headers(),
+                            json={
+                                "chart_type": cfg["chart_type"],
+                                "x_col": cfg["x_col"],
+                                "y_col": cfg["y_col"],
+                                "aggregation": cfg["aggregation"],
+                                "filters": active_filters,
+                            },
+                            timeout=15,
+                        )
+                        if filt_res.status_code == 200:
+                            display_widget = filt_res.json()
+
+                    spec = display_widget["plotly_spec"]
+                    _render_plotly(
+                        display_widget["chart_type"],
+                        display_widget["data"],
+                        spec["x_field"],
+                        spec["y_field"],
+                        spec["title"],
+                        key=f"pinned_chart_{idx}",
+                    )
 
 # TAB 3: AI PROMPT-TO-DASHBOARD
 with t_ai:
