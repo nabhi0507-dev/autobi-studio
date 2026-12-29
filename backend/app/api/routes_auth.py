@@ -190,3 +190,48 @@ def read_audit_logs(
         "tenant_id": owner["tenant_id"],
         "logs": get_audit_logs(owner["tenant_id"], limit=limit),
     }
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: str
+
+
+class ResetPasswordRequest(BaseModel):
+    email: str
+    reset_token: str
+    new_password: str
+
+
+@router.post("/auth/forgot-password", dependencies=[Depends(rate_limit(10, 60, "forgot_password"))])
+def forgot_password(req: ForgotPasswordRequest):
+    email = req.email.strip().lower()
+    if email not in USERS_DB:
+        return {
+            "status": "ok",
+            "message": "If an account exists for that email, a password reset token has been generated.",
+        }
+
+    token = USERS_DB.create_reset_token(email, ttl_seconds=900)
+    user = USERS_DB[email]
+    log_audit_event(user["tenant_id"], email, user["role"], "PASSWORD_RESET_REQUESTED")
+    return {
+        "status": "ok",
+        "message": "Password reset token generated (valid for 15 minutes).",
+        "demo_reset_token": token,
+    }
+
+
+@router.post("/auth/reset-password", dependencies=[Depends(rate_limit(10, 60, "reset_password"))])
+def reset_password(req: ResetPasswordRequest):
+    email = req.email.strip().lower()
+    if len(req.new_password) < 4:
+        raise HTTPException(status_code=400, detail="New password must be at least 4 characters.")
+    if email not in USERS_DB or not USERS_DB.verify_and_consume_reset_token(email, req.reset_token):
+        raise HTTPException(status_code=400, detail="Invalid or expired reset token.")
+
+    user = USERS_DB[email]
+    user["password_hash"] = hash_password(req.new_password)
+    USERS_DB[email] = user
+    revoke_all_user_sessions(email)
+    log_audit_event(user["tenant_id"], email, user["role"], "PASSWORD_RESET_COMPLETED")
+    return {"status": "password_updated", "message": "Password updated. Please sign in with your new password."}

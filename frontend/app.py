@@ -57,7 +57,7 @@ if "token" not in st.session_state:
     st.title("📊 AutoBI Studio — Secure Multi-Tenant BI")
     st.caption("Zero-Touch Data Cleaning • Per-Tenant DuckDB Isolation • Schema-Only AI Agents")
 
-    tab_login, tab_reg = st.tabs(["Login", "Register Account"])
+    tab_login, tab_reg, tab_reset = st.tabs(["Login", "Register Account", "Forgot Password"])
 
     with tab_login:
         with st.form("login_form"):
@@ -81,6 +81,43 @@ if "token" not in st.session_state:
                     st.session_state["email"] = email
                     st.session_state["pinned_widgets"] = []
                     st.rerun()
+                else:
+                    st.error(_err_msg(res))
+
+    with tab_reset:
+        st.subheader("Reset Your Password")
+        with st.form("forgot_password_form"):
+            fp_email = st.text_input("Registered Email", placeholder="you@example.com")
+            fp_sub = st.form_submit_button("Generate Reset Token", type="primary")
+            if fp_sub:
+                res = requests.post(
+                    f"{API_URL}/auth/forgot-password",
+                    json={"email": fp_email},
+                    timeout=15,
+                )
+                if res.status_code == 200:
+                    data = res.json()
+                    st.success(data.get("message", "Reset token generated."))
+                    if data.get("demo_reset_token"):
+                        st.info("Demo Mode (no SMTP configured) — copy your 15-minute reset token below:")
+                        st.code(data["demo_reset_token"], language="text")
+                else:
+                    st.error(_err_msg(res))
+
+        st.divider()
+        with st.form("reset_password_form"):
+            rp_email = st.text_input("Email", placeholder="you@example.com", key="rp_email")
+            rp_token = st.text_input("Reset Token", placeholder="Paste your reset token")
+            rp_new_pass = st.text_input("New Password", type="password")
+            rp_sub = st.form_submit_button("Update Password", type="primary")
+            if rp_sub:
+                res = requests.post(
+                    f"{API_URL}/auth/reset-password",
+                    json={"email": rp_email, "reset_token": rp_token, "new_password": rp_new_pass},
+                    timeout=15,
+                )
+                if res.status_code == 200:
+                    st.success(res.json().get("message", "Password updated!"))
                 else:
                     st.error(_err_msg(res))
 
