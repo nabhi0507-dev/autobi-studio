@@ -65,7 +65,8 @@ def build_bi_graph(planner_fn: Callable = _default_gemini_planner):
 
     def execute_node(state: AutoBIState) -> dict[str, Any]:
         try:
-            safe_sql = validate_readonly_sql(state["generated_sql"] or "")
+            allowed = set(state.get("schema_metadata", {}).get("tables", {}).keys()) or {"clean_data"}
+            safe_sql = validate_readonly_sql(state["generated_sql"] or "", allowed_tables=allowed)
             con = get_sandboxed_connection(state["tenant_id"], read_only=True)
             try:
                 df = con.execute(safe_sql).df()
