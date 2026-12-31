@@ -1,4 +1,4 @@
-import os
+﻿import os
 import pandas as pd
 import plotly.express as px
 import requests
@@ -6,7 +6,7 @@ import streamlit as st
 
 API_URL = os.getenv("API_URL", "http://127.0.0.1:8000")
 
-st.set_page_config(page_title="AutoBI Studio", page_icon="📊", layout="wide")
+st.set_page_config(page_title="AutoBI Studio", page_icon="ðŸ“Š", layout="wide")
 
 
 def _err_msg(res: requests.Response) -> str:
@@ -39,7 +39,6 @@ def _restore_session_from_url():
             st.query_params.clear()
             return
         st.session_state["token"] = token
-                    st.query_params["session"] = token
         st.session_state["email"] = payload.get("sub") or payload.get("email", "")
         st.session_state["tenant_id"] = payload.get("tenant_id", "")
         st.session_state["role"] = payload.get("role", "viewer")
@@ -168,8 +167,8 @@ def _render_plotly(chart_type: str, data: list[dict], x_field: str | None, y_fie
 
 # -------------------- AUTH GATE --------------------
 if "token" not in st.session_state:
-    st.title("📊 AutoBI Studio — Secure Multi-Tenant BI")
-    st.caption("Zero-Touch Data Cleaning • Per-Tenant DuckDB Isolation • Schema-Only AI Agents")
+    st.title("ðŸ“Š AutoBI Studio â€” Secure Multi-Tenant BI")
+    st.caption("Zero-Touch Data Cleaning â€¢ Per-Tenant DuckDB Isolation â€¢ Schema-Only AI Agents")
 
     tab_login, tab_reg, tab_reset = st.tabs(["Login", "Register Account", "Forgot Password"])
 
@@ -213,7 +212,7 @@ if "token" not in st.session_state:
                     data = res.json()
                     st.success(data.get("message", "Reset token generated."))
                     if data.get("demo_reset_token"):
-                        st.info("Demo Mode (no SMTP configured) — copy your 15-minute reset token below:")
+                        st.info("Demo Mode (no SMTP configured) â€” copy your 15-minute reset token below:")
                         st.code(data["demo_reset_token"], language="text")
                 else:
                     st.error(_err_msg(res))
@@ -286,7 +285,7 @@ if "token" not in st.session_state:
 
 # -------------------- SIDEBAR --------------------
 with st.sidebar:
-    st.header("🔐 Workspace Session")
+    st.header("ðŸ” Workspace Session")
     st.markdown(f"**Tenant:** `{st.session_state['tenant_id']}`")
     st.markdown(f"**User:** `{st.session_state['email']}`")
     st.markdown(f"**Role:** `{st.session_state['role'].upper()}`")
@@ -294,7 +293,7 @@ with st.sidebar:
     st.markdown(f"**Account:** `{acct_label}`")
     st.divider()
 
-    if st.button("🚪 Logout", use_container_width=True):
+    if st.button("ðŸšª Logout", use_container_width=True):
         res = requests.post(f"{API_URL}/auth/logout", headers=_headers(), timeout=15)
         wiped = res.json().get("workspace_auto_wiped", False) if res.status_code == 200 else False
         st.session_state.clear()
@@ -304,7 +303,7 @@ with st.sidebar:
         st.rerun()
 
     if st.session_state["role"] == "owner":
-        if st.button("💣 Nuke Workspace Data", type="secondary", use_container_width=True):
+        if st.button("ðŸ’£ Nuke Workspace Data", type="secondary", use_container_width=True):
             res = requests.delete(f"{API_URL}/workspace/nuke", headers=_headers(), timeout=15)
             if res.status_code == 200:
                 st.session_state["pinned_widgets"] = []
@@ -314,7 +313,7 @@ with st.sidebar:
 
 
 # -------------------- MAIN STUDIO --------------------
-st.title("📊 AutoBI Studio")
+st.title("ðŸ“Š AutoBI Studio")
 _user_role = st.session_state.get("role", "viewer")
 
 # VIEWER_READ_ONLY_GUARD
@@ -368,7 +367,7 @@ with t_upload:
             st.session_state["uploader_key"] += 1
             st.session_state.pop("cached_schema", None)
             st.rerun()
-    custom_table = st.text_input("Table Name (optional — defaults to filename)", placeholder="e.g. sales, customers, orders")
+    custom_table = st.text_input("Table Name (optional â€” defaults to filename)", placeholder="e.g. sales, customers, orders")
     if uploaded and st.button("Run Autonomous Cleaning Pipeline", type="primary"):
         form_data = {"table_name": custom_table.strip()} if custom_table.strip() else {}
         res = requests.post(
@@ -497,9 +496,9 @@ with t_pbi:
         sum_val = _fetch_kpi(kpi_measure, "SUM")
         avg_val = _fetch_kpi(kpi_measure, "AVG")
 
-        k1.metric("Filtered Records", f"{int(total_rows):,}" if isinstance(total_rows, (int, float)) else "—")
-        k2.metric(f"Total {kpi_measure}", f"{sum_val:,.2f}" if isinstance(sum_val, (int, float)) else "—")
-        k3.metric(f"Avg {kpi_measure}", f"{avg_val:,.2f}" if isinstance(avg_val, (int, float)) else "—")
+        k1.metric("Filtered Records", f"{int(total_rows):,}" if isinstance(total_rows, (int, float)) else "â€”")
+        k2.metric(f"Total {kpi_measure}", f"{sum_val:,.2f}" if isinstance(sum_val, (int, float)) else "â€”")
+        k3.metric(f"Avg {kpi_measure}", f"{avg_val:,.2f}" if isinstance(avg_val, (int, float)) else "â€”")
         k4.metric("Pinned Visuals", len(st.session_state.get("pinned_widgets", [])))
 
         st.divider()
@@ -552,7 +551,7 @@ with t_pbi:
             _lv_csv = pd.DataFrame(lv.get("data", [])).to_csv(index=False).encode("utf-8")
             _ex1.download_button("Download Chart Data (CSV)", data=_lv_csv, file_name="visual_data.csv", mime="text/csv", use_container_width=True)
             _ex2.download_button("Download Verified SQL", data=lv.get("sql", "").encode("utf-8"), file_name="visual_query.sql", mime="text/plain", use_container_width=True)
-            if st.button("📌 Pin Visual to Dashboard"):
+            if st.button("ðŸ“Œ Pin Visual to Dashboard"):
                 st.session_state.setdefault("pinned_widgets", []).append(lv)
                 st.success("Pinned to your dashboard canvas below!")
                 st.rerun()
@@ -560,7 +559,7 @@ with t_pbi:
         # ---- PINNED DASHBOARD CANVAS ----
         if st.session_state.get("pinned_widgets"):
             st.divider()
-            st.markdown("### 📌 Pinned Dashboard Canvas")
+            st.markdown("### ðŸ“Œ Pinned Dashboard Canvas")
             if active_filters:
                 st.caption(f"Active Global Filters: `{active_filters}`")
 
@@ -574,7 +573,7 @@ with t_pbi:
                 mime="text/html",
                 use_container_width=True,
             )
-            if b1.button("💾 Save Dashboard to Isolated Tenant DB"):
+            if b1.button("ðŸ’¾ Save Dashboard to Isolated Tenant DB"):
                 save_res = requests.post(
                     f"{API_URL}/dashboard/save",
                     headers=_headers(),
@@ -590,7 +589,7 @@ with t_pbi:
                 else:
                     st.error(_err_msg(save_res))
 
-            if b2.button("🗑️ Clear Canvas"):
+            if b2.button("ðŸ—‘ï¸ Clear Canvas"):
                 st.session_state["pinned_widgets"] = []
                 st.rerun()
 
@@ -630,7 +629,7 @@ with t_pbi:
 # TAB 3: AI PROMPT-TO-DASHBOARD
 with t_ai:
     st.subheader("Schema-Only LangGraph + Gemini BI Agent")
-    st.caption("Zero raw rows are sent to Gemini—only column names, data types, and summary stats. Supports cross-table JOINs.")
+    st.caption("Zero raw rows are sent to Geminiâ€”only column names, data types, and summary stats. Supports cross-table JOINs.")
     if "cached_schema" not in st.session_state:
         _sc, _sj = _get_cached_schema()
         class _CachedSchemaResp:
