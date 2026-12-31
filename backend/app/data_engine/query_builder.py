@@ -1,3 +1,4 @@
+import json
 import pandas as pd
 from typing import Any, Optional
 from app.data_engine.profiler import get_schema_metadata
@@ -62,8 +63,7 @@ def build_and_run_visual(
     con = get_sandboxed_connection(tenant_id, read_only=True)
     try:
         df = con.execute(safe_sql).df()
-        df = df.astype(object).where(pd.notna(df), None)
-        rows = df.to_dict(orient="records")
+        rows = json.loads(df.to_json(orient="records", date_format="iso"))
     finally:
         con.close()
 
