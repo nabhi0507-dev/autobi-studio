@@ -51,6 +51,17 @@ def _restore_session_from_url():
 _restore_session_from_url()
 
 
+def _get_cached_schema(force_refresh: bool = False) -> tuple[int, dict]:
+    if force_refresh or "cached_schema" not in st.session_state:
+        _sc, _sj = _get_cached_schema()
+        class _CachedSchemaResp:
+            status_code = _sc
+            def json(self): return _sj
+        r = _CachedSchemaResp()
+        st.session_state["cached_schema"] = (r.status_code, r.json() if r.status_code == 200 else {})
+    return st.session_state["cached_schema"]
+
+
 def _headers() -> dict[str, str]:
     token = st.session_state.get("token")
     return {"Authorization": f"Bearer {token}"} if token else {}
@@ -394,7 +405,11 @@ with t_upload:
 with t_pbi:
     st.subheader("No-Code Power BI Canvas")
     if "cached_schema" not in st.session_state:
-        _sr = requests.get(f"{API_URL}/dashboard/schema", headers=_headers(), timeout=15)
+        _sc, _sj = _get_cached_schema()
+        class _CachedSchemaResp:
+            status_code = _sc
+            def json(self): return _sj
+        _sr = _CachedSchemaResp()
         st.session_state["cached_schema"] = (_sr.status_code, _sr.json() if _sr.status_code == 200 else {})
     _sc_code, _sc_json = st.session_state["cached_schema"]
     class _CachedRes:
@@ -617,7 +632,11 @@ with t_ai:
     st.subheader("Schema-Only LangGraph + Gemini BI Agent")
     st.caption("Zero raw rows are sent to Gemini—only column names, data types, and summary stats. Supports cross-table JOINs.")
     if "cached_schema" not in st.session_state:
-        _sr2 = requests.get(f"{API_URL}/dashboard/schema", headers=_headers(), timeout=15)
+        _sc, _sj = _get_cached_schema()
+        class _CachedSchemaResp:
+            status_code = _sc
+            def json(self): return _sj
+        _sr2 = _CachedSchemaResp()
         st.session_state["cached_schema"] = (_sr2.status_code, _sr2.json() if _sr2.status_code == 200 else {})
     _asc_code, _asc_json = st.session_state["cached_schema"]
     class _CachedAIRes:
