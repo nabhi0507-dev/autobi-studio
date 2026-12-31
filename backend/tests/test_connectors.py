@@ -35,3 +35,21 @@ def test_postgres_query_validation_blocks_writes():
 
 def test_sanitize_table_name():
     assert sanitize_table_name("My Sales Sheet! 2026") == "my_sales_sheet_2026"
+
+
+def test_connector_pii_shield_masks_sensitive_columns():
+    import pandas as pd
+    from app.data_engine.connectors import apply_connector_pii_shield
+
+    df = pd.DataFrame({
+        "employee_id": ["E1", "E2"],
+        "Email": ["alice@example.com", "bob@example.com"],
+        "Phone": ["555-1234", "555-5678"],
+        "salary": [90000, 105000],
+    })
+    masked_df, masked_cols = apply_connector_pii_shield(df, "tenant_demo")
+    assert "Email" in masked_cols and "Phone" in masked_cols
+    assert "salary" not in masked_cols
+    assert masked_df["Email"].iloc[0] != "alice@example.com"
+    assert masked_df["Phone"].iloc[0] != "555-1234"
+    assert masked_df["salary"].iloc[0] == 90000

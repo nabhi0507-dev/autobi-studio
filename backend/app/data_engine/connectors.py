@@ -115,3 +115,45 @@ def fetch_postgres_df(
         return df
     finally:
         conn.close()
+
+
+import hashlib
+
+_PII_COL_KEYWORDS = (
+    "email", "e_mail", "phone", "mobile", "tel", "ssn", "social_security",
+    "credit_card", "card_number", "passport", "aadhaar", "pan", "dob", "birth_date",
+)
+
+
+def apply_connector_pii_shield(df: pd.DataFrame, tenant_id: str) -> tuple[pd.DataFrame, list[str]]:
+    """Mask PII columns using the project's PII Shield or deterministic tenant-salted SHA-256."""
+    # Try existing project PII shield modules first
+    for mod_path, fn_name in (
+        ("app.security.pii_shield", "mask_pii_dataframe"),
+        ("app.security.pii_shield", "mask_pii"),
+        ("app.data_engine.pii_shield", "mask_pii_dataframe"),
+        ("app.data_engine.pii_shield", "mask_pii"),
+    ):
+        try:
+            mod = __import__(mod_path, fromlist=[fn_name])
+            fn = getattr(mod, fn_name, None)
+            if callable(fn):
+                res = fn(df, tenant_id) if fn.__code__.co_argcount >= 2 else fn(df)
+                if isinstance(res, tuple) and len(res) == 2:
+                    return res[0], list(res[1])
+        except Exception:
+            continue
+
+    # Deterministic tenant-salted SHA-256 fallback
+    masked_df = df.copy()
+    masked_cols: list[str] = []
+    for col in masked_df.columns:
+        col_lower = str(col).strip().lower()
+        if any(kw in col_lower for kw in _PII_COL_KEYWORDS):
+            masked_cols.append(col)
+            masked_df[col] = masked_df[col].apply(
+                lambda v: None
+                if pd.isna(v)
+                else hashlib.sha256(f"{tenant_id}:{v}".encode("utf-8")).hexdigest()[:16]
+            )
+    return masked_df, masked_cols

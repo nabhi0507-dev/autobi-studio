@@ -5,6 +5,7 @@ from pydantic import BaseModel
 from app.auth.rbac import require_roles
 from app.data_engine.cleaner import deterministic_clean
 from app.data_engine.connectors import (
+    apply_connector_pii_shield,
     fetch_google_sheet_df,
     fetch_postgres_df,
     sanitize_table_name,
@@ -27,7 +28,8 @@ class PostgresConnectRequest(BaseModel):
 
 
 def _ingest_dataframe_to_workspace(tenant_id: str, raw_df, table_name: str) -> dict[str, Any]:
-    cleaned = deterministic_clean(raw_df)
+    masked_raw_df, pii_cols = apply_connector_pii_shield(raw_df, tenant_id)
+    cleaned = deterministic_clean(masked_raw_df)
     clean_df = cleaned["clean_df"]
     safe_table = sanitize_table_name(table_name)
 
@@ -49,7 +51,7 @@ def _ingest_dataframe_to_workspace(tenant_id: str, raw_df, table_name: str) -> d
             "exact_dupes_removed": int(cleaned["exact_dupes_removed"]),
             "quarantined_rows": int(len(cleaned["quarantine_df"])),
         },
-        "pii_masked_columns": [],
+        "pii_masked_columns": pii_cols,
         "schema_metadata": {col: str(dtype) for col, dtype in clean_df.dtypes.items()},
     }
 
