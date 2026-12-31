@@ -346,11 +346,15 @@ with t_pbi:
         st.divider()
 
         # ---- MANUAL VISUAL BUILDER ----
+        numeric_col_set = {c["name"] for c in col_metas if _is_numeric(c)}
         c1, c2, c3, c4 = st.columns(4)
         chart_type = c1.selectbox("Visual Type", ["bar", "line", "pie", "scatter", "kpi", "table"])
         x_col = c2.selectbox("X-Axis (Dimension)", [None] + cols)
         y_col = c3.selectbox("Y-Axis (Measure)", cols, index=len(cols) - 1)
-        agg = c4.selectbox("Aggregation", ["SUM", "AVG", "COUNT", "MIN", "MAX"])
+        agg_options = ["SUM", "AVG", "COUNT", "MIN", "MAX"] if y_col in numeric_col_set else ["COUNT"]
+        agg = c4.selectbox("Aggregation", agg_options)
+        if y_col not in numeric_col_set:
+            st.caption(f"Smart Guardrail: `{y_col}` is a text column, so Aggregation is locked to `COUNT`.")
 
         if st.button("Build Visual", type="primary"):
             vis_res = requests.post(
@@ -465,8 +469,38 @@ with t_ai:
         if _rels:
             _rel_str = " | ".join(r["suggested_join"] for r in _rels)
             st.info(f"**Auto-Detected JOIN Relationships:** `{_rel_str}`")
-    prompt = st.text_input("Ask a business question", placeholder="Show total revenue by region as a bar chart")
-    if st.button("Generate with AI", type="primary") and prompt:
+    _starter_prompts: list[str] = []
+    if _ai_schema_res.status_code == 200:
+        _primary_tbl = _t_names[0]
+        _tbl_cols = _ai_schema.get("tables", {}).get(_primary_tbl, _ai_schema).get("columns", [])
+        _num_c = next(
+            (c["name"] for c in _tbl_cols if any(k in str(c.get("dtype") or c.get("type") or "").lower() for k in ("int", "float", "double", "decimal", "numeric", "real"))),
+            None,
+        )
+        _cat_c = next(
+            (c["name"] for c in _tbl_cols if not any(k in str(c.get("dtype") or c.get("type") or "").lower() for k in ("int", "float", "double", "decimal", "numeric", "real"))),
+            None,
+        )
+        if _cat_c and _num_c:
+            _starter_prompts.append(f"Show total {_num_c} by {_cat_c} in {_primary_tbl} as a bar chart")
+        if _cat_c:
+            _starter_prompts.append(f"Top 10 {_cat_c} by record count in {_primary_tbl} as a pie chart")
+        if _num_c:
+            _starter_prompts.append(f"What is the average {_num_c} in {_primary_tbl}?")
+        if _rels:
+            _starter_prompts.append(f"Join tables using {_rels[0]['suggested_join']} and show top 10 results as a bar chart")
+
+    if _starter_prompts:
+        st.caption("Quick Starter Prompts (click to run):")
+        _sp_cols = st.columns(len(_starter_prompts))
+        for _i, _sp in enumerate(_starter_prompts):
+            if _sp_cols[_i].button(_sp, key=f"starter_prompt_{_i}", use_container_width=True):
+                st.session_state["ai_prompt_input"] = _sp
+                st.session_state["run_ai_prompt"] = True
+
+    prompt = st.text_input("Ask a business question", key="ai_prompt_input", placeholder="Show total revenue by region as a bar chart")
+    _trigger_ai = st.button("Generate with AI", type="primary") or st.session_state.pop("run_ai_prompt", False)
+    if _trigger_ai and prompt:
         with st.spinner("Agent planning SQL, validating AST, and querying isolated DuckDB..."):
             res = requests.post(
                 f"{API_URL}/dashboard/prompt",
