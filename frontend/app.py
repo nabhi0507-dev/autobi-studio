@@ -17,6 +17,40 @@ def _err_msg(res: requests.Response) -> str:
         return res.text or f"HTTP {res.status_code}"
 
 
+
+import base64 as _b64
+import json as _json
+import time as _time
+
+
+def _restore_session_from_url():
+    if st.session_state.get("token"):
+        return
+    token = st.query_params.get("session")
+    if not token:
+        return
+    try:
+        parts = token.split(".")
+        if len(parts) != 3:
+            return
+        padded = parts[1] + "=" * (-len(parts[1]) % 4)
+        payload = _json.loads(_b64.urlsafe_b64decode(padded).decode("utf-8"))
+        if payload.get("exp") and float(payload["exp"]) < _time.time():
+            st.query_params.clear()
+            return
+        st.session_state["token"] = token
+                    st.query_params["session"] = token
+        st.session_state["email"] = payload.get("sub") or payload.get("email", "")
+        st.session_state["tenant_id"] = payload.get("tenant_id", "")
+        st.session_state["role"] = payload.get("role", "viewer")
+        st.session_state["account_type"] = payload.get("account_type", "organization")
+    except Exception:
+        st.query_params.clear()
+
+
+_restore_session_from_url()
+
+
 def _headers() -> dict[str, str]:
     token = st.session_state.get("token")
     return {"Authorization": f"Bearer {token}"} if token else {}
@@ -253,6 +287,7 @@ with st.sidebar:
         res = requests.post(f"{API_URL}/auth/logout", headers=_headers(), timeout=15)
         wiped = res.json().get("workspace_auto_wiped", False) if res.status_code == 200 else False
         st.session_state.clear()
+        st.query_params.clear()
         if wiped:
             st.toast("Workspace auto-wiped on logout.")
         st.rerun()
@@ -300,12 +335,28 @@ with t_upload:
     if st.button("Load Sample Workspace (Customers + Orders)", type="secondary"):
         s_res = requests.post(f"{API_URL}/data/load-sample", headers=_headers(), timeout=30)
         if s_res.status_code == 200:
+            st.session_state.pop("cached_schema", None)
             st.success(s_res.json().get("message", "Sample workspace loaded!"))
             st.info("Switch to Tab 2 (Visual Builder) or Tab 3 (AI Prompt-to-Dashboard) to explore immediately.")
         else:
             st.error(_err_msg(s_res))
     st.divider()
-    uploaded = st.file_uploader("Upload raw CSV or Excel workbook (.csv, .xlsx, .xls — multi-sheet Excel creates multiple tables)", type=["csv", "xlsx", "xls"])
+    if "uploader_key" not in st.session_state:
+        st.session_state["uploader_key"] = 0
+    up_col, clr_col = st.columns([5, 1])
+    with up_col:
+        uploaded = st.file_uploader(
+            "Drag and drop or browse a CSV / Excel file (.csv, .xlsx, .xls)",
+            type=["csv", "xlsx", "xls"],
+            key=f"file_uploader_{st.session_state['uploader_key']}",
+        )
+    with clr_col:
+        st.write("")
+        st.write("")
+        if st.button("Clear File", use_container_width=True):
+            st.session_state["uploader_key"] += 1
+            st.session_state.pop("cached_schema", None)
+            st.rerun()
     custom_table = st.text_input("Table Name (optional — defaults to filename)", placeholder="e.g. sales, customers, orders")
     if uploaded and st.button("Run Autonomous Cleaning Pipeline", type="primary"):
         form_data = {"table_name": custom_table.strip()} if custom_table.strip() else {}
@@ -334,6 +385,7 @@ with t_upload:
             c4.metric("Quarantined Rows", out["reconciliation"]["quarantined_rows"])
 
             st.info(f"**PII Columns Automatically Hashed:** {out['pii_masked_columns'] or 'None detected'}")
+            st.session_state.pop("cached_schema", None)
             st.json(out["schema_metadata"])
         else:
             st.error(_err_msg(res))
@@ -341,7 +393,14 @@ with t_upload:
 # TAB 2: POWER BI VISUAL BUILDER
 with t_pbi:
     st.subheader("No-Code Power BI Canvas")
-    schema_res = requests.get(f"{API_URL}/dashboard/schema", headers=_headers(), timeout=15)
+    if "cached_schema" not in st.session_state:
+        _sr = requests.get(f"{API_URL}/dashboard/schema", headers=_headers(), timeout=15)
+        st.session_state["cached_schema"] = (_sr.status_code, _sr.json() if _sr.status_code == 200 else {})
+    _sc_code, _sc_json = st.session_state["cached_schema"]
+    class _CachedRes:
+        status_code = _sc_code
+        def json(self): return _sc_json
+    schema_res = _CachedRes()
     if schema_res.status_code != 200:
         st.info("Upload a CSV in Tab 1 to unlock the Visual Builder.")
     else:
@@ -557,7 +616,14 @@ with t_pbi:
 with t_ai:
     st.subheader("Schema-Only LangGraph + Gemini BI Agent")
     st.caption("Zero raw rows are sent to Gemini—only column names, data types, and summary stats. Supports cross-table JOINs.")
-    _ai_schema_res = requests.get(f"{API_URL}/dashboard/schema", headers=_headers(), timeout=15)
+    if "cached_schema" not in st.session_state:
+        _sr2 = requests.get(f"{API_URL}/dashboard/schema", headers=_headers(), timeout=15)
+        st.session_state["cached_schema"] = (_sr2.status_code, _sr2.json() if _sr2.status_code == 200 else {})
+    _asc_code, _asc_json = st.session_state["cached_schema"]
+    class _CachedAIRes:
+        status_code = _asc_code
+        def json(self): return _asc_json
+    _ai_schema_res = _CachedAIRes()
     if _ai_schema_res.status_code == 200:
         _ai_schema = _ai_schema_res.json()
         _t_names = [t for t in _ai_schema.get("tables", {}).keys() if t != "clean_data"] or ["clean_data"]
