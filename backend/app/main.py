@@ -2,6 +2,7 @@ import io
 import re
 from typing import Any
 import pandas as pd
+from fastapi.responses import JSONResponse
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 
@@ -21,6 +22,14 @@ from app.security.sql_guardrail import validate_readonly_sql
 app = FastAPI(title="AutoBI Studio API", version="0.3.0")
 app.include_router(auth_router)
 app.include_router(dashboard_router)
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    return JSONResponse(
+        status_code=400,
+        content={"detail": f"{type(exc).__name__}: {exc}"},
+    )
+
 
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MB
 _NUMERIC_RE = re.compile(r"^[+-]?\d+(\.\d+)?$")

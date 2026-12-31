@@ -1,12 +1,33 @@
-import json
-import pandas as pd
+import math
 from typing import Any, Optional
+import pandas as pd
+
 from app.data_engine.profiler import get_schema_metadata
 from app.data_engine.workspace_manager import get_sandboxed_connection
 from app.security.sql_guardrail import validate_readonly_sql
 
 ALLOWED_AGGS = {"SUM", "AVG", "COUNT", "MIN", "MAX"}
 ALLOWED_CHARTS = {"bar", "line", "pie", "scatter", "kpi", "table"}
+
+
+def _json_safe(val: Any) -> Any:
+    """Convert any Pandas/NumPy/NaN/Inf value into a strictly JSON-safe Python primitive."""
+    if val is None:
+        return None
+    try:
+        if pd.isna(val):
+            return None
+    except (TypeError, ValueError):
+        pass
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, int):
+        return int(val)
+    if isinstance(val, float):
+        return float(val) if math.isfinite(val) else None
+    if hasattr(val, "item"):
+        return _json_safe(val.item())
+    return str(val)
 
 
 def build_and_run_visual(
@@ -36,7 +57,11 @@ def build_and_run_visual(
     if x_col and x_col not in valid_cols:
         raise ValueError(f"Invalid x_col: {x_col}")
 
-    where_clauses = []
+    # Automatically filter out NULLs on active axes + apply user slicers
+    where_clauses = [f'"{y_col}" IS NOT NULL']
+    if x_col and chart != "kpi":
+        where_clauses.append(f'"{x_col}" IS NOT NULL')
+
     if filters:
         for col, values in filters.items():
             if col not in valid_cols:
@@ -56,16 +81,21 @@ def build_and_run_visual(
     else:
         raw_sql = (
             f'SELECT "{x_col}" AS x_value, {agg}("{y_col}") AS y_value '
-            f'FROM "{target_table}"{where_sql} GROUP BY "{x_col}" ORDER BY y_value DESC NULLS LAST LIMIT {int(limit)}'
+            f'FROM "{target_table}"{where_sql} GROUP BY "{x_col}" '
+            f'ORDER BY y_value DESC NULLS LAST LIMIT {int(limit)}'
         )
 
     safe_sql = validate_readonly_sql(raw_sql, allowed_tables=valid_tables)
     con = get_sandboxed_connection(tenant_id, read_only=True)
     try:
         df = con.execute(safe_sql).df()
-        rows = json.loads(df.to_json(orient="records", date_format="iso"))
     finally:
         con.close()
+
+    rows = [
+        {str(k): _json_safe(v) for k, v in rec.items()}
+        for rec in df.to_dict(orient="records")
+    ]
 
     return {
         "table_name": target_table,
@@ -74,8 +104,8 @@ def build_and_run_visual(
         "data": rows,
         "plotly_spec": {
             "type": chart,
-            "x_field": "x_value" if x_col else None,
-            "y_field": "y_value" if x_col else "metric_value",
-            "title": f"{agg}({y_col})" + (f" by {x_col}" if x_col else ""),
+            "x_field": "x_value" if (x_col and chart != "kpi") else None,
+            "y_field": "y_value" if (x_col and chart != "kpi") else "metric_value",
+            "title": f"{agg}({y_col})" + (f" by {x_col}" if (x_col and chart != "kpi") else ""),
         },
     }
