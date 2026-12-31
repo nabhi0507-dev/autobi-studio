@@ -1,4 +1,21 @@
+import re
 import pandas as pd
+
+_NULL_TOKENS = {"", "na", "n/a", "null", "none", "nan", "-", "--", "unknown"}
+_CURRENCY_RE = re.compile(r"^[\$\€\£\₹\s,]+|[\s,%]+$")
+
+
+def _try_coerce_numeric(series: pd.Series) -> pd.Series:
+    non_null = series.dropna()
+    if non_null.empty:
+        return series
+    cleaned = non_null.astype(str).str.replace(r"[\$\€\£\₹,\s]", "", regex=True)
+    coerced = pd.to_numeric(cleaned, errors="coerce")
+    # Only convert if at least 75% of non-null values are valid numbers
+    if coerced.notna().mean() >= 0.75:
+        full_cleaned = series.astype(str).str.replace(r"[\$\€\£\₹,\s]", "", regex=True)
+        return pd.to_numeric(full_cleaned, errors="coerce")
+    return series
 
 
 def deterministic_clean(raw_df: pd.DataFrame) -> dict:
@@ -10,9 +27,14 @@ def deterministic_clean(raw_df: pd.DataFrame) -> dict:
         for c in df.columns
     ]
 
-    # 2. Trim whitespace on string columns
-    for col in df.select_dtypes(include=["object"]).columns:
-        df[col] = df[col].apply(lambda x: x.strip() if isinstance(x, str) else x)
+    # 2. Trim whitespace, normalize null-like tokens, and coerce messy numeric columns
+    for col in df.select_dtypes(include=["object", "string"]).columns:
+        df[col] = df[col].apply(
+            lambda x: None
+            if (isinstance(x, str) and x.strip().lower() in _NULL_TOKENS)
+            else (x.strip() if isinstance(x, str) else x)
+        )
+        df[col] = _try_coerce_numeric(df[col])
 
     # 3. Remove exact duplicates (tracked for reconciliation)
     before_dedup = len(df)

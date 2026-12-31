@@ -54,13 +54,14 @@ def build_and_run_visual(
     else:
         raw_sql = (
             f'SELECT "{x_col}" AS x_value, {agg}("{y_col}") AS y_value '
-            f'FROM "{target_table}"{where_sql} GROUP BY "{x_col}" ORDER BY y_value DESC LIMIT {int(limit)}'
+            f'FROM "{target_table}"{where_sql} GROUP BY "{x_col}" ORDER BY y_value DESC NULLS LAST LIMIT {int(limit)}'
         )
 
     safe_sql = validate_readonly_sql(raw_sql, allowed_tables=valid_tables)
     con = get_sandboxed_connection(tenant_id, read_only=True)
     try:
         df = con.execute(safe_sql).df()
+        df = df.where(df.notna(), None)
         rows = df.to_dict(orient="records")
     finally:
         con.close()
