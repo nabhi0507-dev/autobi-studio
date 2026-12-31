@@ -70,22 +70,13 @@ def health():
     return {"status": "ok"}
 
 
-@app.post("/data/upload")
-async def upload_csv(
-    file: UploadFile = File(...),
-    table_name: str | None = Form(default=None),
-    owner: dict[str, Any] = Depends(require_roles("owner")),
-):
-    if not file.filename.endswith(".csv"):
-        raise HTTPException(status_code=400, detail="Only CSV files are supported.")
-
-    tenant_id = owner["tenant_id"]
-    content = await file.read()
-    if len(content) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="CSV file exceeds the 25 MB security limit.")
-    raw_df = _sanitize_csv_formulas(pd.read_csv(io.BytesIO(content)))
-
-    masked_df, pii_cols = detect_and_mask_pii(raw_df)
+def _ingest_dataframe(
+    tenant_id: str,
+    raw_df: pd.DataFrame,
+    named_table: str,
+) -> dict[str, Any]:
+    sanitized_df = _sanitize_csv_formulas(raw_df.copy())
+    masked_df, pii_cols = detect_and_mask_pii(sanitized_df)
     result = deterministic_clean(masked_df)
 
     reconciliation = verify_reconciliation(
@@ -102,7 +93,6 @@ async def upload_csv(
         con.register("clean_view", result["clean_df"])
         con.register("quarantine_view", result["quarantine_df"])
         con.execute("CREATE OR REPLACE TABLE raw_data AS SELECT * FROM raw_view")
-        named_table = _sanitize_table_name(table_name or file.filename)
         con.execute("CREATE OR REPLACE TABLE clean_data AS SELECT * FROM clean_view")
         if named_table != "clean_data":
             con.execute(f'CREATE OR REPLACE TABLE "{named_table}" AS SELECT * FROM clean_view')
@@ -110,20 +100,7 @@ async def upload_csv(
     finally:
         con.close()
 
-    log_audit_event(
-        tenant_id,
-        owner["email"],
-        owner["role"],
-        "DATA_UPLOAD",
-        {
-            "filename": file.filename,
-            "pii_masked_columns": pii_cols,
-            "reconciliation": reconciliation,
-        },
-    )
-
     return {
-        "tenant_id": tenant_id,
         "table_name": named_table,
         "pii_masked_columns": pii_cols,
         "reconciliation": reconciliation,
@@ -132,6 +109,139 @@ async def upload_csv(
         },
     }
 
+
+def _ingest_dataframe(
+    tenant_id: str,
+    raw_df: pd.DataFrame,
+    named_table: str,
+) -> dict[str, Any]:
+    sanitized_df = _sanitize_csv_formulas(raw_df.copy())
+    masked_df, pii_cols = detect_and_mask_pii(sanitized_df)
+    result = deterministic_clean(masked_df)
+
+    reconciliation = verify_reconciliation(
+        raw_df=result["normalized_raw_df"],
+        clean_df=result["clean_df"],
+        quarantine_df=result["quarantine_df"],
+        exact_dupes_removed=result["exact_dupes_removed"],
+        numeric_cols=result["numeric_cols"],
+    )
+
+    con = get_sandboxed_connection(tenant_id, read_only=False)
+    try:
+        con.register("raw_view", result["normalized_raw_df"])
+        con.register("clean_view", result["clean_df"])
+        con.register("quarantine_view", result["quarantine_df"])
+        con.execute("CREATE OR REPLACE TABLE raw_data AS SELECT * FROM raw_view")
+        con.execute("CREATE OR REPLACE TABLE clean_data AS SELECT * FROM clean_view")
+        if named_table != "clean_data":
+            con.execute(f'CREATE OR REPLACE TABLE "{named_table}" AS SELECT * FROM clean_view')
+        con.execute("CREATE OR REPLACE TABLE quarantine_rows AS SELECT * FROM quarantine_view")
+    finally:
+        con.close()
+
+    return {
+        "table_name": named_table,
+        "pii_masked_columns": pii_cols,
+        "reconciliation": reconciliation,
+        "schema_metadata": {
+            col: str(dtype) for col, dtype in result["clean_df"].dtypes.items()
+        },
+    }
+
+
+@app.post("/data/upload")
+async def upload_csv(
+    file: UploadFile = File(...),
+    table_name: str | None = Form(default=None),
+    owner: dict[str, Any] = Depends(require_roles("owner")),
+):
+    fname = (file.filename or "").lower()
+    if not fname.endswith((".csv", ".xlsx", ".xls")):
+        raise HTTPException(status_code=400, detail="Only CSV and Excel (.xlsx, .xls) files are supported.")
+
+    tenant_id = owner["tenant_id"]
+    content = await file.read()
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="File exceeds the 25 MB security limit.")
+
+    ingested: list[dict[str, Any]] = []
+    if fname.endswith(".csv"):
+        raw_df = pd.read_csv(io.BytesIO(content))
+        named_table = _sanitize_table_name(table_name or file.filename)
+        ingested.append(_ingest_dataframe(tenant_id, raw_df, named_table))
+    else:
+        sheets = pd.read_excel(io.BytesIO(content), sheet_name=None)
+        non_empty = [(name, df) for name, df in sheets.items() if not df.empty]
+        if not non_empty:
+            raise HTTPException(status_code=400, detail="Excel workbook contains no data.")
+        for sheet_name, sheet_df in non_empty:
+            t_name = _sanitize_table_name(table_name if (len(non_empty) == 1 and table_name) else sheet_name)
+            ingested.append(_ingest_dataframe(tenant_id, sheet_df, t_name))
+
+    primary = ingested[-1]
+    log_audit_event(
+        tenant_id,
+        owner["email"],
+        owner["role"],
+        "DATA_UPLOAD",
+        {
+            "filename": file.filename,
+            "tables_ingested": [t["table_name"] for t in ingested],
+            "pii_masked_columns": primary["pii_masked_columns"],
+            "reconciliation": primary["reconciliation"],
+        },
+    )
+
+    return {
+        "tenant_id": tenant_id,
+        "table_name": primary["table_name"],
+        "tables_ingested": ingested,
+        "pii_masked_columns": primary["pii_masked_columns"],
+        "reconciliation": primary["reconciliation"],
+        "schema_metadata": primary["schema_metadata"],
+    }
+
+
+@app.post("/data/load-sample")
+def load_sample_workspace(owner: dict[str, Any] = Depends(require_roles("owner"))):
+    tenant_id = owner["tenant_id"]
+    customers_df = pd.DataFrame(
+        [
+            {"customer_id": "C001", "customer_name": "Aarav Sharma", "email": "aarav@acme.in", "region": "South", "segment": "Enterprise"},
+            {"customer_id": "C002", "customer_name": "Priya Nair", "email": "priya@retail.in", "region": "West", "segment": "SMB"},
+            {"customer_id": "C003", "customer_name": "Rohan Verma", "email": "rohan@tech.in", "region": "North", "segment": "Enterprise"},
+            {"customer_id": "C004", "customer_name": "Meera Iyer", "email": "meera@studio.in", "region": "South", "segment": "Mid-Market"},
+            {"customer_id": "C005", "customer_name": "Kabir Das", "email": "kabir@logistics.in", "region": "East", "segment": "SMB"},
+        ]
+    )
+    orders_df = pd.DataFrame(
+        [
+            {"order_id": "O1001", "customer_id": "C001", "category": "Cloud BI", "revenue": 12500.0, "units": 5, "order_month": "2026-01"},
+            {"order_id": "O1002", "customer_id": "C002", "category": "Analytics", "revenue": 4200.0, "units": 2, "order_month": "2026-01"},
+            {"order_id": "O1003", "customer_id": "C003", "category": "Cloud BI", "revenue": 18900.0, "units": 8, "order_month": "2026-02"},
+            {"order_id": "O1004", "customer_id": "C001", "category": "AI Copilot", "revenue": 9500.0, "units": 3, "order_month": "2026-02"},
+            {"order_id": "O1005", "customer_id": "C004", "category": "Analytics", "revenue": 7800.0, "units": 4, "order_month": "2026-03"},
+            {"order_id": "O1006", "customer_id": "C005", "category": "AI Copilot", "revenue": 6100.0, "units": 2, "order_month": "2026-03"},
+            {"order_id": "O1007", "customer_id": "C003", "category": "Analytics", "revenue": 14300.0, "units": 6, "order_month": "2026-04"},
+        ]
+    )
+
+    c_res = _ingest_dataframe(tenant_id, customers_df, "sample_customers")
+    o_res = _ingest_dataframe(tenant_id, orders_df, "sample_orders")
+
+    log_audit_event(
+        tenant_id,
+        owner["email"],
+        owner["role"],
+        "LOAD_SAMPLE_WORKSPACE",
+        {"tables": ["sample_customers", "sample_orders"]},
+    )
+    return {
+        "tenant_id": tenant_id,
+        "tables_ingested": [c_res, o_res],
+        "message": "Loaded sample_customers and sample_orders (joinable on customer_id).",
+    }
 
 @app.post("/data/query")
 def query_data(
