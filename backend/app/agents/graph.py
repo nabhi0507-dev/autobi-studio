@@ -1,3 +1,4 @@
+import pandas as pd
 import json
 import os
 from typing import Any, Callable, Optional
@@ -30,6 +31,8 @@ Rules:
 - Single read-only SELECT statement against one or more tables in `schema_metadata["tables"]`.
 - When the user asks a question spanning multiple tables, use explicit SQL JOINs on the matching columns from `relationships`.
 - Always qualify column names with table aliases when joining, and use exact column names from schema_metadata.
+- "x_field" and "y_field" MUST exactly match the output column names/aliases in your SELECT clause (never include table prefixes like "t.col" in x_field/y_field).
+- Use ORDER BY ... DESC NULLS LAST when sorting descending.
 
 Schema Metadata:
 {json.dumps(schema_metadata)}
@@ -70,9 +73,35 @@ def build_bi_graph(planner_fn: Callable = _default_gemini_planner):
             con = get_sandboxed_connection(state["tenant_id"], read_only=True)
             try:
                 df = con.execute(safe_sql).df()
+                cols = list(df.columns)
+                lower_map = {c.lower(): c for c in cols}
+                spec = dict(state.get("plotly_spec") or {})
+
+                def _match_col(field: Optional[str]) -> Optional[str]:
+                    if not field:
+                        return None
+                    if field in cols:
+                        return field
+                    stripped = field.split(".")[-1].strip('"`')
+                    return lower_map.get(stripped.lower())
+
+                matched_x = _match_col(spec.get("x_field"))
+                matched_y = _match_col(spec.get("y_field"))
+                num_cols = df.select_dtypes(include=["number"]).columns.tolist()
+                non_num_cols = [c for c in cols if c not in num_cols]
+
+                if not matched_y and cols:
+                    matched_y = num_cols[0] if num_cols else cols[-1]
+                if spec.get("type") != "kpi" and not matched_x and len(cols) >= 2:
+                    matched_x = non_num_cols[0] if non_num_cols else cols[0]
+
+                spec["x_field"] = matched_x
+                spec["y_field"] = matched_y
+
                 return {
                     "generated_sql": safe_sql,
-                    "rows": df.to_dict(orient="records"),
+                    "plotly_spec": spec,
+                    "rows": json.loads(df.to_json(orient="records", date_format="iso")),
                     "sql_error": None,
                 }
             finally:
