@@ -228,20 +228,36 @@ t_upload, t_pbi, t_ai, t_audit = st.tabs(
 # TAB 1: UPLOAD & CLEANING AUDIT
 with t_upload:
     st.subheader("Zero-Touch Ingestion, PII Shield & 100% Reconciliation")
-    uploaded = st.file_uploader("Upload raw CSV dataset (upload multiple CSVs to enable cross-table JOINs)", type=["csv"])
+    if st.button("Load Sample Workspace (Customers + Orders)", type="secondary"):
+        s_res = requests.post(f"{API_URL}/data/load-sample", headers=_headers(), timeout=30)
+        if s_res.status_code == 200:
+            st.success(s_res.json().get("message", "Sample workspace loaded!"))
+            st.info("Switch to Tab 2 (Visual Builder) or Tab 3 (AI Prompt-to-Dashboard) to explore immediately.")
+        else:
+            st.error(_err_msg(s_res))
+    st.divider()
+    uploaded = st.file_uploader("Upload raw CSV or Excel workbook (.csv, .xlsx, .xls — multi-sheet Excel creates multiple tables)", type=["csv", "xlsx", "xls"])
     custom_table = st.text_input("Table Name (optional — defaults to filename)", placeholder="e.g. sales, customers, orders")
     if uploaded and st.button("Run Autonomous Cleaning Pipeline", type="primary"):
         form_data = {"table_name": custom_table.strip()} if custom_table.strip() else {}
         res = requests.post(
             f"{API_URL}/data/upload",
             headers=_headers(),
-            files={"file": (uploaded.name, uploaded.getvalue(), "text/csv")},
+            files={"file": (uploaded.name, uploaded.getvalue(), "application/octet-stream")},
             data=form_data,
             timeout=30,
         )
         if res.status_code == 200:
             out = res.json()
-            st.success(f"Reconciliation Status: {out['reconciliation']['status']}")
+            tables_list = out.get("tables_ingested", [])
+            if len(tables_list) > 1:
+                st.success(f"Ingested {len(tables_list)} Excel sheets: {', '.join(t['table_name'] for t in tables_list)}")
+            else:
+                tables_list = out.get("tables_ingested", [])
+            if len(tables_list) > 1:
+                st.success(f"Ingested {len(tables_list)} Excel sheets: {', '.join(t['table_name'] for t in tables_list)}")
+            else:
+                st.success(f"Reconciliation Status: {out['reconciliation']['status']}")
             c1, c2, c3, c4 = st.columns(4)
             c1.metric("Raw Rows", out["reconciliation"]["raw_rows"])
             c2.metric("Clean Rows", out["reconciliation"]["clean_rows"])
