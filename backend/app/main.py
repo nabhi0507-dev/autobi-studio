@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from app.api.routes_auth import router as auth_router
 from app.api.routes_dashboard import router as dashboard_router
+from app.api.routes_connectors import router as connectors_router
 from app.auth.rbac import require_roles
 from app.data_engine.cleaner import deterministic_clean
 from app.data_engine.reconciliation import verify_reconciliation
@@ -22,6 +23,7 @@ from app.security.sql_guardrail import validate_readonly_sql
 app = FastAPI(title="AutoBI Studio API", version="0.3.0")
 app.include_router(auth_router)
 app.include_router(dashboard_router)
+app.include_router(connectors_router)
 
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
