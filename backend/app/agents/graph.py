@@ -1,3 +1,4 @@
+import pandas as pd
 import json
 import os
 from typing import Any, Callable, Optional
@@ -72,7 +73,7 @@ def build_bi_graph(planner_fn: Callable = _default_gemini_planner):
             con = get_sandboxed_connection(state["tenant_id"], read_only=True)
             try:
                 df = con.execute(safe_sql).df()
-                df = df.where(df.notna(), None)
+                df = df.astype(object).where(pd.notna(df), None)
                 cols = list(df.columns)
                 lower_map = {c.lower(): c for c in cols}
                 spec = dict(state.get("plotly_spec") or {})

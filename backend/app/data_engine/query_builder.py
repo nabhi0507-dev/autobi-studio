@@ -1,3 +1,4 @@
+import pandas as pd
 from typing import Any, Optional
 from app.data_engine.profiler import get_schema_metadata
 from app.data_engine.workspace_manager import get_sandboxed_connection
@@ -61,7 +62,7 @@ def build_and_run_visual(
     con = get_sandboxed_connection(tenant_id, read_only=True)
     try:
         df = con.execute(safe_sql).df()
-        df = df.where(df.notna(), None)
+        df = df.astype(object).where(pd.notna(df), None)
         rows = df.to_dict(orient="records")
     finally:
         con.close()
